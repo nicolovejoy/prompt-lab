@@ -5293,7 +5293,7 @@ def _():
 
 @test("health_report: deep parser summarizes a checks[] body, naming failures")
 def _():
-    # ibuild4you, byside and pianohouse return checks[] rather than a db bool;
+    # ibuild4you and pianohouse return checks[] rather than a db bool;
     # before phase 5 the parser knew only db/howl and rendered them note-less.
     mod = load_endpoint("web/api/health_report.py", "health_report_checks_test")
 

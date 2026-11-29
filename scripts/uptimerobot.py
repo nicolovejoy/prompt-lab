@@ -52,7 +52,11 @@ RATE_LIMIT_BACKOFF = 65  # a full window, since the limit is per rolling minute
 # url is the source of truth; a monitor found under the same friendlyName with
 # a different url gets updated. Prefer a deep health URL over a homepage.
 HTTP_MONITORS = [
-    # Shallow since 2026-08-18, same failure as byside (f0391c3): garm's
+    # Shallow since 2026-08-18. A deep check on an autosuspending database keeps
+    # it awake to prove it is awake: that is not coverage, it is a bill. First
+    # seen on byside (f0391c3, since archived), whose Neon database used 80 of
+    # its 100 monthly CU-hours by mid-August 2026. Deep coverage there needs a
+    # longer interval than the suspend window, not a deeper URL. Here, garm's
     # database is Neon on the free tier, autosuspend after 5 minutes idle —
     # the same interval this monitor polls at, so the deep check never let it
     # sleep. Flagged by prompt-lab on the garm handoff channel: Neon reported
@@ -71,18 +75,6 @@ HTTP_MONITORS = [
     # Deep URLs, not the bare path: the shallow variant answers 200 while the
     # database behind it is down, which is the state the homepage check already
     # passed on. Adopted 2026-07-31 (byside PR #125, selected-projects PR #24).
-    #
-    # byside is the exception, shallow since 2026-08-14. Its database is Neon on
-    # the free tier, which autosuspends after 5 minutes idle — the same interval
-    # we poll at. So the deep check was measuring a condition it created: it
-    # proved a permanently-warm database answers, which was guaranteed, while
-    # saying nothing about the cold start a real first visitor actually hits.
-    # It also consumed 80 of byside's 100 monthly CU-hours by mid-August purely
-    # by never letting the compute sleep. A check that keeps a database awake to
-    # prove it is awake is not coverage, it is a bill.
-    # Deep coverage here needs a longer interval than the suspend window, not a
-    # deeper URL — revisit if byside ever moves off the free tier.
-    ("byside", "https://by-side.net/api/health"),
     # www, not the apex: the apex 307s to www (domain canonical), and a monitor
     # that depends on redirect-following is one setting away from a false DOWN.
     ("pianohouse", "https://www.pianohouseproject.org/api/health?db=1"),
@@ -120,7 +112,7 @@ HTTP_MONITORS = [
     ("span", "https://span.pianohouseproject.org/api/health"),
     # Shallow by songpath's own request (2026-09-09 handoff): Neon behind it
     # autosuspends, and a 5-min ?db=1 poll would never let it sleep — the
-    # byside/garm quota burn above. Unknown paths 307 to sign-in rather than
+    # garm quota burn above. Unknown paths 307 to sign-in rather than
     # 200 from a catch-all, so no false-UP risk (verified 2026-09-23).
     ("songpath", "https://songpath.vercel.app/api/health"),
 ]

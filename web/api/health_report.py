@@ -94,7 +94,7 @@ from turso_helper import turso_query
 # their own repos' call (ISR-cached pages, and a plain path that already
 # reports per-dependency detail).
 TARGETS = [
-    # Shallow since 2026-08-18, same failure as byside below: garm's Neon
+    # Shallow since 2026-08-18: garm's Neon
     # database is on the free tier (5-minute autosuspend), and this list gets
     # re-polled on every #/health page load on top of UptimeRobot's 5-minute
     # cron — two sources of deep hits, neither letting compute sleep. Neon
@@ -104,11 +104,6 @@ TARGETS = [
     ("garm", "https://garm.prompt-labs.org/api/health", False),
     ("prompt-labs.org", "https://prompt-labs.org/api/health?db=1", True),
     ("ibuild4you", "https://ibuild4you.com/api/health", True),
-    # Shallow since 2026-08-14: byside's Neon free tier autosuspends after 5
-    # minutes idle, and #/health re-polls every TARGET on each page load, so a
-    # deep check here kept the compute permanently awake on top of the 5-minute
-    # UptimeRobot poll. See scripts/uptimerobot.py for the full reasoning.
-    ("byside", "https://by-side.net/api/health", False),
     ("pianohouse", "https://www.pianohouseproject.org/api/health?db=1", True),
     ("bakerylouise", "https://bakerylouise.com/api/health", False),
     # Direct Fly line paired with the www rewrite line below — deep+deep on
@@ -260,7 +255,7 @@ def _check_target(name, url, deep=False):
                 state = "STALE" if howl.get("stale") else "ok"
                 bits.append(f"howl cron {state} ({howl['ageSeconds'] / 3600:.1f}h ago)")
             # The other shape the convention produces: a checks[] array of named
-            # dependencies (ibuild4you, byside, pianohouse). Name only the failures
+            # dependencies (ibuild4you, pianohouse). Name only the failures
             # — a target with nine green checks would otherwise bury the one red
             # one under an unreadable line. Silence here means all passed.
             checks = data.get("checks")
