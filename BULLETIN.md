@@ -10,6 +10,43 @@ entry — history lives in git. When advice no longer applies, delete the entry.
 
 ---
 
+## 2026-12-01 — The last check before merge runs CI's exact command
+
+Scope: every repo with CI
+
+**A check that runs a faster stand-in for CI can report green on a broken branch.**
+Two ways it happened:
+
+- **A narrower command.** In ibuild4you (2026-08-22), three implementers, three task
+  reviews and the controller all reported "type-check clean" on a Next.js branch that
+  did not build. `tsc --noEmit` checks Next's generated route types under `.next/types`,
+  and a fresh worktree has no `.next`, so it checked nothing. Only the final review ran
+  `npm run build`. In a Next.js worktree, run the build before claiming type-clean.
+  More generally, per-task reviews verify their own scope, so something must own the
+  whole-branch run of the command CI runs, never a subset.
+- **A pipe.** `npm test | tail` reports `tail`'s exit code, not the test runner's: a
+  Playwright run with 14 failures showed exit 0 (byside, 2026-08-14). The same goes for
+  `| head` and `| grep`. Redirect to a file and check the status:
+  `npm test > run.log 2>&1; echo "EXIT=$?"`.
+
+## 2026-12-01 — A background mirror needs a reconciler
+
+Scope: any repo that copies writes into a second store
+
+**A fire-and-forget copy with a swallowed error is not eventually consistent; it is
+lossy.** In ibuild4you (2026-08-22), membership writes were mirrored into Garm with a
+2s timeout and a catch that logged one warning. That was harmless while the app's own
+store was in charge. When sign-in started reading Garm and failing closed, every
+missed copy became a lockout: a real member could not sign in for three days while
+the app looked correct everywhere Nico could see.
+
+- Pair the mirror with a periodic job that recomputes from the source and fixes the
+  differences, as `check_public_allowlist.py` does for prompt-lab's public tables.
+- Making a dependency fail closed makes its uptime critical. Add it to the app's
+  health check in the same change.
+- An auth guard written `if (secret && header !== secret)` turns itself off when the
+  secret is unset. Fail closed when the config is missing.
+
 ## 2026-12-01 — Point Nico at a small folder by printing its path
 
 Scope: every repo
