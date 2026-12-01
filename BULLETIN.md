@@ -10,6 +10,22 @@ entry — history lives in git. When advice no longer applies, delete the entry.
 
 ---
 
+## 2026-12-01 — Point Nico at a small folder by printing its path
+
+Scope: every repo
+
+**When a task's output is a few files in one folder (screenshots, drafts, exports),
+print the folder's full absolute path on its own line.** Nico's terminal makes the
+path clickable and it opens in Finder, so he sees every file at once. His words,
+2026-12-01: "I like when you give me the directory name, i can click on it and it
+opens finder. convenient."
+
+- Only for a folder with a handful of files. In a big folder he has to hunt, so name
+  the specific files instead.
+- Write the whole path from `/`, never `~` or a path relative to the repo, so the
+  click resolves.
+- One file to read or edit is still a `code <path>` command.
+
 ## 2026-11-20 — A new op:// reference comes with its `op item create` command
 
 Scope: every repo with a `.env.tpl`
