@@ -315,6 +315,37 @@ with tempfile.TemporaryDirectory() as td:
     r = subprocess.run([CTX_SH], cwd=cwd, capture_output=True, text=True, env=env)
     check("nudge: quiet while the stamp is fresh", "oldcmd" not in r.stdout, r.stdout[-300:])
 
+# 8. Last session follows project aliases: a renamed project's sessions are
+#    filed under its old name, and the lookup must still find them. Without
+#    the alias table, it falls back to the exact name.
+import sqlite3  # noqa: E402
+
+for with_aliases in (True, False):
+    with tempfile.TemporaryDirectory() as td:
+        home = pathlib.Path(td).resolve() / "home"
+        cwd = home / "src" / "renamed-proj"
+        cwd.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q"], cwd=cwd, check=True,
+                       capture_output=True, env=hermetic_env(home))
+        (home / ".claude" / "state").mkdir(parents=True)
+        (home / ".claude" / "state" / "commands-nudge.touch").touch()
+        db = sqlite3.connect(home / ".claude" / "prompt-history.db")
+        db.execute("CREATE TABLE sessions (project TEXT, summary TEXT, started_at TEXT, ended_at TEXT)")
+        db.execute("INSERT INTO sessions VALUES ('old-name', 'OLD_NAME_SUMMARY', '2026-11-01 10:00', '2026-11-01 11:00')")
+        db.execute("INSERT INTO sessions VALUES ('renamed-proj', 'EXACT_SUMMARY', '2026-10-01 10:00', '2026-10-01 11:00')")
+        if with_aliases:
+            db.execute("CREATE TABLE project_aliases (alias TEXT PRIMARY KEY, canonical TEXT NOT NULL)")
+            db.execute("INSERT INTO project_aliases VALUES ('old-name', 'renamed-proj')")
+        db.commit()
+        db.close()
+        r = subprocess.run([CTX_SH], cwd=cwd, capture_output=True, text=True, env=hermetic_env(home))
+        if with_aliases:
+            check("last session: newest row under an alias is found",
+                  "Last session: OLD_NAME_SUMMARY" in r.stdout, r.stdout[:400])
+        else:
+            check("last session: no alias table falls back to the exact name",
+                  "Last session: EXACT_SUMMARY" in r.stdout, r.stdout[:400])
+
 _TMP.cleanup()
 
 print()

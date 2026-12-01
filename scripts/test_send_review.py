@@ -550,7 +550,9 @@ def _():
     mod = _load_send_review_with_store(get_store)
     mod.get_client = lambda: object()
     mod.call_claude = lambda client, **kw: {
-        "parsed": {"today": [{"project": "p", "paragraphs": ["x"]}], "week": []},
+        # A week entry too, so the test passes on a Saturday (weekly) run.
+        "parsed": {"today": [{"project": "p", "paragraphs": ["x"]}],
+                   "week": [{"project": "p", "paragraphs": ["w"]}]},
         "duration_ms": 10, "awake_ms": 10, "input_tokens": 1, "output_tokens": 1,
     }
 
@@ -566,6 +568,44 @@ def _():
     assert result is None, "dry run should return cleanly"
     assert "(dry run, not sent)" in out.getvalue(), out.getvalue()
     assert turso.closed, "turso store handle leaked"
+
+
+@test("main: a Saturday send whose model drops the week exits 1, sends nothing")
+def _():
+    import os
+    from datetime import datetime as _dt
+
+    os.environ["ANTHROPIC_API_KEY"] = "test-key"
+    daily = [{"date": "2026-11-06", "project": "raconte", "summary": "Shipped the exporter.",
+              "prompt_count": 3, "session_count": 1}]
+    turso = _FakeTursoStore(daily_1d=daily, weekly=daily, rollups=[])
+    mod = _load_send_review_with_store(lambda backend=None: turso)
+
+    class _Saturday(_dt):
+        @classmethod
+        def now(cls, tz=None):
+            return _dt(2026, 11, 7, 2, 30)
+
+    mod.datetime = _Saturday
+    mod.get_client = lambda: object()
+    mod.call_claude = lambda client, **kw: {
+        "parsed": {"today": [{"project": "p", "paragraphs": ["x"]}], "week": []},
+        "duration_ms": 10, "awake_ms": 10, "input_tokens": 1, "output_tokens": 1,
+    }
+    sent = []
+    mod.send_email = lambda *a: sent.append(a)
+    saved_argv = sys.argv
+    sys.argv = ["send-review.py"]
+    try:
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            mod.main()
+    except SystemExit as e:
+        assert e.code == 1, e.code
+    else:
+        raise AssertionError("weekly send with empty week should exit 1")
+    finally:
+        sys.argv = saved_argv
+    assert not sent, "nothing should be sent"
 
 
 # --- R10/R11/R12: the review email is content from the model, markup from us.
@@ -588,6 +628,7 @@ def _():
     assert subject == "Work recap · Thu 5 Nov", subject
     assert "We fixed &lt;the&gt; parser." in html and "<the>" not in html, html
     assert "beta" not in html and "dropped: no name" not in html, html
+    _, _, text = mod.render_review(_CONTENT, "2026-11-07", True)
     assert "A week of parser work." in text, text
 
 
@@ -600,14 +641,68 @@ def _():
     assert mod.render_review(c, "2026-12-25", False)[0] == "Work recap · Fri 25 Dec"
 
 
-@test("render: Today leads on a daily send, This Week leads on Saturday")
+@test("render: a daily send has no This Week; Saturday leads with it")
 def _():
     mod = _load_send_review()
     _, html, text = mod.render_review(_CONTENT, "2026-11-05", False)
-    assert html.index(">Today<") < html.index(">This Week<"), html
+    assert ">Today<" in html and ">This Week<" not in html, html
+    assert "THIS WEEK" not in text and "A week of parser" not in text, text
     _, html, text = mod.render_review(_CONTENT, "2026-11-07", True)
     assert html.index(">This Week<") < html.index(">Today<"), html
     assert text.index("THIS WEEK") < text.index("TODAY"), text
+
+
+@test("render: a daily send with only week content raises, never an empty email")
+def _():
+    mod = _load_send_review()
+    c = {"today": [], "today_note": "", "week": [{"project": "a", "paragraphs": ["w"]}]}
+    try:
+        mod.render_review(c, "2026-11-05", False)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("daily with no Today content should raise")
+
+
+@test("render: a weekly send with no This Week content raises")
+def _():
+    mod = _load_send_review()
+    c = {"today": [{"project": "a", "paragraphs": ["t"]}], "today_note": "", "week": []}
+    try:
+        mod.render_review(c, "2026-11-07", True)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("weekly with empty week should raise, not say Nothing recorded")
+
+
+@test("render: lead goes first; two links only, to the day and to the site")
+def _():
+    mod = _load_send_review()
+    c = {**_CONTENT, "lead": "Parser  work moved most."}
+    _, html, text = mod.render_review(c, "2026-11-05", False, review_day="2026-11-04")
+    assert html.index("Parser work moved most.") < html.index(">Today<"), html
+    assert html.count("<a ") == 2, html
+    assert "https://prompt-labs.org/#/day/2026-11-04" in html, html
+    assert "https://prompt-labs.org/#/day/2026-11-04" in text, text
+    assert "href='https://prompt-labs.org/'" in html, html
+    _, html, _ = mod.render_review(c, "2026-11-07", True)
+    assert "https://prompt-labs.org/#/activity" in html, html
+
+
+@test("render: projects ordered by prompt count, unknown ones last")
+def _():
+    mod = _load_send_review()
+    c = {"lead": "", "today_note": "", "week": [], "today": [
+        {"project": "quiet", "paragraphs": ["q"]},
+        {"project": "unknown", "paragraphs": ["u"]},
+        {"project": "busy", "paragraphs": ["b"]},
+    ]}
+    _, html, _ = mod.render_review(c, "2026-11-05", False,
+                                   activity_day={"quiet": 2, "busy": 40})
+    assert html.index(">busy<") < html.index(">quiet<") < html.index(">unknown<"), html
+    assert mod._activity([{"project": "a", "prompt_count": "3"},
+                          {"project": "a", "prompt_count": 2}]) == {"a": 5}
 
 
 @test("render: declared light scheme, shared palette, machine mark in html and text")
@@ -642,7 +737,7 @@ def _():
     mod = _load_send_review()
     props = mod.REVIEW_TOOL["input_schema"]["properties"]
     assert "html" not in props and "text" not in props, props
-    assert {"today", "week"} <= set(mod.REVIEW_TOOL["input_schema"]["required"])
+    assert {"lead", "today"} <= set(mod.REVIEW_TOOL["input_schema"]["required"])
     assert "subject" not in props, "the subject is built in code, not by the model"
     system, _ = mod.build_prompt([], [], [], False)
     assert "inline CSS" not in system and "HTML style" not in system, system
