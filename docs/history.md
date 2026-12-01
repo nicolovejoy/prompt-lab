@@ -13,6 +13,36 @@ drifts.
 
 ## Build log (newest first)
 
+### Failure-shape incidents behind #45 (moved 2026-12-01)
+
+Eight incidents now share one shape: **a job keeps running while its output stops,
+and the absence is recorded as "nothing" rather than "failure."** The review email
+403'd for 60 nights while `review_snapshots` simply froze, reading as "the job
+stopped" instead of "the job fails at its last step." The bi-monthly report was dead
+4 months because its plist did `source <deleted-file> && python …` and `&&`
+short-circuited. CI was red 3 days with `deploy` showing *skipped*, not failed.
+
+### call_claude streaming: the three post-wake mornings (moved 2026-12-01)
+
+**`call_claude` streams the request and reassembles it; never switch it back to a
+one-shot `messages.create`.** A non-streaming call is silent on the wire until the whole
+output exists (60-100s for the review email), and on three post-wake mornings (2026-10-21,
+-22, -24) that silence alone was fatal: every sub-10s call in the same run succeeded and the
+review call hit the 300s read timeout nine times with zero bytes. Streaming gets a ping every
+~30s before the first delta. The email was dead six nights before anyone noticed.
+
+### Network gate: why it waits until 11:00 (moved 2026-12-01)
+
+**The network gate waits for the morning, and that wall-clock deadline is deliberate.**
+launchd never wakes a sleeping Mac for a calendar job; it fires the nightly on the next
+wake of any kind, which is a ten-second maintenance dark wake with no DNS. A 180s awake
+budget alone was spent across a dozen of those and nights 2026-10-23, -25 and -26 ran
+nothing. The gate now polls until 11:00 local (`NETWORK_DEADLINE_HOUR`) and never gives
+up in under 180s awake. The run then happens when the lid opens; a laptop that stays shut
+past 11:00 is a missed night, and the next night catches up. The `caffeinate -ims` wrap
+in `run-nightly.sh` cannot start a run: on battery with the lid shut nothing holds a Mac
+awake.
+
 ### Codex retired and removed — 2026-10-16
 
 Nico stopped using Codex on 2026-10-15. Stage 1 (PR #89) removed the Codex command

@@ -86,12 +86,9 @@ marked settled without new evidence or Nico's instruction.
 
 ### The failure shape this repo keeps hitting
 
-Eight incidents now share one shape: **a job keeps running while its output stops,
-and the absence is recorded as "nothing" rather than "failure."** The review email
-403'd for 60 nights while `review_snapshots` simply froze, reading as "the job
-stopped" instead of "the job fails at its last step." The bi-monthly report was dead
-4 months because its plist did `source <deleted-file> && python …` and `&&`
-short-circuited. CI was red 3 days with `deploy` showing *skipped*, not failed.
+Eight incidents share one shape: **a job keeps running while its output stops,
+and the absence is recorded as "nothing" rather than "failure."** The incidents are in
+`docs/history.md`.
 
 Two mechanisms recur: **a fallback quietly covers the dead primary path**, and
 **absence is recorded as nothing.** The countermeasure, shipped as #45: every
@@ -195,14 +192,8 @@ earlier day's `sent_id` (COALESCE in the Turso upsert).
 - **Never enforce a wall-clock timeout on a host that sleeps.** `time.time()` counts sleep,
   httpx's monotonic read timeout does not — the "3h19m API call" was a healthy 136s run.
 - **The network gate waits for the morning, and that wall-clock deadline is deliberate.**
-  launchd never wakes a sleeping Mac for a calendar job; it fires the nightly on the next
-  wake of any kind, which is a ten-second maintenance dark wake with no DNS. A 180s awake
-  budget alone was spent across a dozen of those and nights 2026-10-23, -25 and -26 ran
-  nothing. The gate now polls until 11:00 local (`NETWORK_DEADLINE_HOUR`) and never gives
-  up in under 180s awake. The run then happens when the lid opens; a laptop that stays shut
-  past 11:00 is a missed night, and the next night catches up. The `caffeinate -ims` wrap
-  in `run-nightly.sh` cannot start a run: on battery with the lid shut nothing holds a Mac
-  awake.
+  launchd fires the nightly on the next wake, often a DNS-less dark wake; the gate polls until
+  11:00 local (`NETWORK_DEADLINE_HOUR`), never under 180s awake. Lid shut past 11:00 = missed night.
 - **A plist outlives whatever it points at, and launchd says nothing.**
   `source <file> && python …` runs nothing when the file is absent — it killed the
   bi-monthly report twice. A plist repointed at a scratch worktree survives that
@@ -232,11 +223,8 @@ earlier day's `sent_id` (COALESCE in the Turso upsert).
 - **Prompt counts step up once on 2026-08-14 and the step is real** — a write-time filter
   dropped every prompt under 20 chars before then. Backfill is impossible.
 - **`call_claude` streams the request and reassembles it; never switch it back to a
-  one-shot `messages.create`.** A non-streaming call is silent on the wire until the whole
-  output exists (60-100s for the review email), and on three post-wake mornings (2026-10-21,
-  -22, -24) that silence alone was fatal: every sub-10s call in the same run succeeded and the
-  review call hit the 300s read timeout nine times with zero bytes. Streaming gets a ping every
-  ~30s before the first delta. The email was dead six nights before anyone noticed.
+  one-shot `messages.create`.** A non-streaming call is silent until the whole output exists
+  and hit the 300s read timeout on post-wake mornings; streaming pings every ~30s.
 - **A full `sync_to_turso.py` runs past 120s** — for one upsert-only row write straight to
   Turso, and never let a sync leg touch `project_metadata`, which is cloud-direct.
 - **Test UptimeRobot alerting on a throwaway monitor, never by flipping a real one to a
