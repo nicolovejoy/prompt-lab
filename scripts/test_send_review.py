@@ -588,6 +588,7 @@ def _():
     assert subject == "Work recap · Thu 5 Nov", subject
     assert "We fixed &lt;the&gt; parser." in html and "<the>" not in html, html
     assert "beta" not in html and "dropped: no name" not in html, html
+    _, _, text = mod.render_review(_CONTENT, "2026-11-07", True)
     assert "A week of parser work." in text, text
 
 
@@ -600,14 +601,56 @@ def _():
     assert mod.render_review(c, "2026-12-25", False)[0] == "Work recap · Fri 25 Dec"
 
 
-@test("render: Today leads on a daily send, This Week leads on Saturday")
+@test("render: a daily send has no This Week; Saturday leads with it")
 def _():
     mod = _load_send_review()
     _, html, text = mod.render_review(_CONTENT, "2026-11-05", False)
-    assert html.index(">Today<") < html.index(">This Week<"), html
+    assert ">Today<" in html and ">This Week<" not in html, html
+    assert "THIS WEEK" not in text and "A week of parser" not in text, text
     _, html, text = mod.render_review(_CONTENT, "2026-11-07", True)
     assert html.index(">This Week<") < html.index(">Today<"), html
     assert text.index("THIS WEEK") < text.index("TODAY"), text
+
+
+@test("render: a daily send with only week content raises, never an empty email")
+def _():
+    mod = _load_send_review()
+    c = {"today": [], "today_note": "", "week": [{"project": "a", "paragraphs": ["w"]}]}
+    try:
+        mod.render_review(c, "2026-11-05", False)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("daily with no Today content should raise")
+
+
+@test("render: lead goes first; two links only, to the day and to the site")
+def _():
+    mod = _load_send_review()
+    c = {**_CONTENT, "lead": "Parser  work moved most."}
+    _, html, text = mod.render_review(c, "2026-11-05", False, review_day="2026-11-04")
+    assert html.index("Parser work moved most.") < html.index(">Today<"), html
+    assert html.count("<a ") == 2, html
+    assert "https://prompt-labs.org/#/day/2026-11-04" in html, html
+    assert "https://prompt-labs.org/#/day/2026-11-04" in text, text
+    assert "href='https://prompt-labs.org/'" in html, html
+    _, html, _ = mod.render_review(c, "2026-11-07", True)
+    assert "https://prompt-labs.org/#/activity" in html, html
+
+
+@test("render: projects ordered by prompt count, unknown ones last")
+def _():
+    mod = _load_send_review()
+    c = {"lead": "", "today_note": "", "week": [], "today": [
+        {"project": "quiet", "paragraphs": ["q"]},
+        {"project": "unknown", "paragraphs": ["u"]},
+        {"project": "busy", "paragraphs": ["b"]},
+    ]}
+    _, html, _ = mod.render_review(c, "2026-11-05", False,
+                                   activity_day={"quiet": 2, "busy": 40})
+    assert html.index(">busy<") < html.index(">quiet<") < html.index(">unknown<"), html
+    assert mod._activity([{"project": "a", "prompt_count": "3"},
+                          {"project": "a", "prompt_count": 2}]) == {"a": 5}
 
 
 @test("render: declared light scheme, shared palette, machine mark in html and text")
@@ -642,7 +685,7 @@ def _():
     mod = _load_send_review()
     props = mod.REVIEW_TOOL["input_schema"]["properties"]
     assert "html" not in props and "text" not in props, props
-    assert {"today", "week"} <= set(mod.REVIEW_TOOL["input_schema"]["required"])
+    assert {"lead", "today"} <= set(mod.REVIEW_TOOL["input_schema"]["required"])
     assert "subject" not in props, "the subject is built in code, not by the model"
     system, _ = mod.build_prompt([], [], [], False)
     assert "inline CSS" not in system and "HTML style" not in system, system
