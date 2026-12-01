@@ -58,7 +58,7 @@ case "$1" in
     esac ;;
   remote) printf '%s\n' ${FAKE_REMOTES:-origin} ;;
   fetch) [ "${FAKE_FETCH_RC:-0}" = 0 ] || { echo 'offline' >&2; exit "$FAKE_FETCH_RC"; }
-         case " $* " in *" --all "*) [ "${FAKE_DEAD_REMOTE:-0}" = 1 ] && { echo 'dead remote' >&2; exit 1; } ;; esac ;;
+         case " $* " in *" --all "*|*" dead-codex "*) [ "${FAKE_DEAD_REMOTE:-0}" = 1 ] && { echo 'dead remote' >&2; exit 1; } ;; esac ;;
   status) echo '## main...origin/main' ;;
   symbolic-ref) echo refs/remotes/origin/main ;;
   worktree) echo "$PWD fake-head [main]" ;;
@@ -100,6 +100,9 @@ exit "${FAKE_AUDIT_RC:-0}"
           "TRACKING=unavailable" in failed_fetch and "[behind 1]" not in failed_fetch)
     dead_extra = probe(FAKE_DEAD_REMOTE="1", FAKE_REMOTES="origin dead-codex")
     check("a dead extra remote does not hide origin", "REMOTE=## main" in dead_extra, dead_extra)
+    check("a dead extra remote is named, not hidden",
+          "REMOTE_EXTRA=unreachable: dead-codex" in dead_extra, dead_extra)
+    check("healthy remotes print no REMOTE_EXTRA", "REMOTE_EXTRA" not in clean, clean)
     no_origin = probe(FAKE_DEAD_REMOTE="1", FAKE_REMOTES="upstream")
     check("without origin, every remote is fetched", "REMOTE=error" in no_origin, no_origin)
     failed_auth = probe(FAKE_AUTH_RC="1")

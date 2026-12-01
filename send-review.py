@@ -124,6 +124,10 @@ def render_review(content, date, is_weekly, review_day=None,
         sections = [("Today", today, note)]
     if not any(projects or empty for _, projects, empty in sections):
         raise ValueError("review content has no sections")
+    if is_weekly and not week:
+        # main() only gets here when the week has summaries or rollups, so an
+        # empty This Week is the model dropping it, never a quiet week.
+        raise ValueError("weekly send has no This Week content")
     if is_weekly:
         top_url, top_label = f"{SITE}/#/activity", "This week on the dashboard"
     else:
@@ -390,11 +394,12 @@ def main():
     result = call_claude(client, model=SONNET, system=system, user_msg=user_msg,
                          tool=REVIEW_TOOL, max_tokens=16384)
 
+    activity_day = _activity(daily_summaries_1d)
+    activity_week = _activity(weekly_summaries)
     try:
         subject, html, text = render_review(
             result["parsed"], today_str, is_weekly, review_day=w["review_day"],
-            activity_day=_activity(daily_summaries_1d),
-            activity_week=_activity(weekly_summaries))
+            activity_day=activity_day, activity_week=activity_week)
     except ValueError as e:
         print(f"Error: {e}; nothing sent. Raw tool input: "
               f"{json.dumps(result['parsed'])[:500]}", file=sys.stderr)

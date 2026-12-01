@@ -44,8 +44,14 @@ if [ "$in_repo" = 1 ]; then
   # origin alone when there is one: --all fails on any dead extra remote (a
   # deleted *-codex clone, songpath 2026-10-17) and then origin reads as
   # unchecked too.
+  # The other remotes are fetched one by one after it, and any that fails is
+  # named on REMOTE_EXTRA rather than hidden.
+  extra_dead=""
   if git remote 2>/dev/null | grep -qx origin; then
     fetch_out="$(git fetch --quiet --prune origin 2>&1)"; fetch_rc=$?
+    for r in $(git remote 2>/dev/null | grep -vx origin); do
+      git fetch --quiet --prune "$r" >/dev/null 2>&1 || extra_dead="$extra_dead $r"
+    done
   else
     fetch_out="$(git fetch --quiet --all --prune 2>&1)"; fetch_rc=$?
   fi
@@ -55,6 +61,7 @@ if [ "$in_repo" = 1 ]; then
     git for-each-ref --format='%(refname:short) %(upstream:short) %(upstream:track)' refs/heads | awk '$3 != "" {print "  " $0}'
     echo "REMOTE_ONLY:"
     git branch -r --no-merged 2>/dev/null | grep -v HEAD | sed 's/^/  /'
+    [ -n "$extra_dead" ] && echo "REMOTE_EXTRA=unreachable:$extra_dead (their REMOTE_ONLY branches may be stale)"
   else
     echo "REMOTE=error"
     printf '%s\n' "$fetch_out" | head -3 | sed 's/^/  fetch: /'

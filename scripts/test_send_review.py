@@ -624,6 +624,18 @@ def _():
         raise AssertionError("daily with no Today content should raise")
 
 
+@test("render: a weekly send with no This Week content raises")
+def _():
+    mod = _load_send_review()
+    c = {"today": [{"project": "a", "paragraphs": ["t"]}], "today_note": "", "week": []}
+    try:
+        mod.render_review(c, "2026-11-07", True)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("weekly with empty week should raise, not say Nothing recorded")
+
+
 @test("render: lead goes first; two links only, to the day and to the site")
 def _():
     mod = _load_send_review()
