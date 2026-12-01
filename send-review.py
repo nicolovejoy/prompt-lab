@@ -73,13 +73,33 @@ REVIEW_TOOL = {
 }
 
 
+def _as_list(value):
+    """A list the model sometimes sends as its JSON text.
+
+    On 2026-11-16 the model returned `today` as a string holding the array;
+    iterating that string yielded characters, every entry was dropped, and the
+    night's email was refused as empty. Decode such a string; text that is not
+    a JSON array is one item ("[Draft] shipped" stays a paragraph); anything
+    else that is not a list counts as empty."""
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return []
+        try:
+            decoded = json.loads(text) if text.startswith("[") else None
+        except ValueError:
+            decoded = None
+        return decoded if isinstance(decoded, list) else [text]
+    return value if isinstance(value, list) else []
+
+
 def _clean_projects(entries):
     out = []
-    for e in entries or []:
+    for e in _as_list(entries):
         if not isinstance(e, dict):
             continue
         name = str(e.get("project") or "").strip()
-        paras = [" ".join(str(p).split()) for p in (e.get("paragraphs") or [])]
+        paras = [" ".join(str(p).split()) for p in _as_list(e.get("paragraphs"))]
         paras = [p for p in paras if p]
         if name and paras:
             out.append((name, paras))
