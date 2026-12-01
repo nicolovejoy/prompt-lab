@@ -78,17 +78,18 @@ def _as_list(value):
 
     On 2026-11-16 the model returned `today` as a string holding the array;
     iterating that string yielded characters, every entry was dropped, and the
-    night's email was refused as empty. Decode such a string; anything else
-    that is not a list counts as empty."""
+    night's email was refused as empty. Decode such a string; text that is not
+    a JSON array is one item ("[Draft] shipped" stays a paragraph); anything
+    else that is not a list counts as empty."""
     if isinstance(value, str):
         text = value.strip()
-        if text.startswith("["):
-            try:
-                value = json.loads(text)
-            except ValueError:
-                return []
-        else:
-            return [text] if text else []
+        if not text:
+            return []
+        try:
+            decoded = json.loads(text) if text.startswith("[") else None
+        except ValueError:
+            decoded = None
+        return decoded if isinstance(decoded, list) else [text]
     return value if isinstance(value, list) else []
 
 

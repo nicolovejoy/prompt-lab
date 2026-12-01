@@ -669,11 +669,13 @@ def _():
     import json as _json
     mod = _load_send_review()
     today = [{"project": "elusion", "paragraphs": ["We deployed it."]},
-             {"project": "raconte", "paragraphs": "One paragraph as a bare string."}]
+             {"project": "raconte", "paragraphs": "One paragraph as a bare string."},
+             {"project": "span", "paragraphs": "[Draft] a paragraph that starts with a bracket."}]
     c = {"today": _json.dumps(today, indent=2), "today_note": "", "week": []}
     _, html, _ = mod.render_review(c, "2026-11-16", False)
     assert ">elusion<" in html and "We deployed it." in html, html
     assert "One paragraph as a bare string." in html, html
+    assert "[Draft] a paragraph that starts with a bracket." in html, html
     assert "<p style" in html and ">O<" not in html, "a bare string must not split into characters"
     try:
         mod.render_review({"today": "[not json", "today_note": "", "week": []}, "2026-11-16", False)
