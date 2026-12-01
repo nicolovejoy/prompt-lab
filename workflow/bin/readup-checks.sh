@@ -41,7 +41,14 @@ fi
 # --- 2. remote check (no pull) ------------------------------------------------
 if [ "$in_repo" = 1 ]; then
   cd "$(git rev-parse --show-toplevel 2>/dev/null || echo .)"
-  fetch_out="$(git fetch --quiet --all --prune 2>&1)"; fetch_rc=$?
+  # origin alone when there is one: --all fails on any dead extra remote (a
+  # deleted *-codex clone, songpath 2026-10-17) and then origin reads as
+  # unchecked too.
+  if git remote 2>/dev/null | grep -qx origin; then
+    fetch_out="$(git fetch --quiet --prune origin 2>&1)"; fetch_rc=$?
+  else
+    fetch_out="$(git fetch --quiet --all --prune 2>&1)"; fetch_rc=$?
+  fi
   if [ "$fetch_rc" -eq 0 ]; then
     echo "REMOTE=$(git status -sb 2>/dev/null | head -1)"
     echo "TRACKING:"

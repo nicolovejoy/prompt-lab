@@ -57,9 +57,18 @@ case "$HOSTNAME_SHORT" in
   *) MACHINE="$HOSTNAME_SHORT" ;;
 esac
 
-# Last ended session for this project
+# Last ended session for this project. A renamed project keeps its old rows
+# under the old name (project_aliases, docs/alias-layer-plan.md), so the
+# lookup covers the canonical name and every alias, as store.expand_project()
+# does. songpath -> l6-music showed no last session until this (2026-12-01).
+# A DB without the alias table falls back to the exact name.
+_last_q="SELECT substr(summary, 1, 400) || '|' || ended_at FROM sessions WHERE project IN (%s) AND ended_at IS NOT NULL ORDER BY started_at DESC LIMIT 1;"
+_canon="COALESCE((SELECT canonical FROM project_aliases WHERE alias='$PROJECT'), '$PROJECT')"
+# shellcheck disable=SC2059
 LAST_SUMMARY="$(sqlite3 "$HOME/.claude/prompt-history.db" \
-  "SELECT substr(summary, 1, 400) || '|' || ended_at FROM sessions WHERE project='$PROJECT' AND ended_at IS NOT NULL ORDER BY started_at DESC LIMIT 1;" 2>/dev/null)"
+  "$(printf "$_last_q" "SELECT $_canon UNION SELECT alias FROM project_aliases WHERE canonical = $_canon")" 2>/dev/null)" \
+  || LAST_SUMMARY="$(sqlite3 "$HOME/.claude/prompt-history.db" \
+  "$(printf "$_last_q" "'$PROJECT'")" 2>/dev/null)"
 
 # Recent commits + working tree
 VCS_NOTE=""
