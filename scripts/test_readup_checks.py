@@ -103,6 +103,9 @@ exit "${FAKE_AUDIT_RC:-0}"
     check("a dead extra remote is named, not hidden",
           "REMOTE_EXTRA=unreachable: dead-codex" in dead_extra, dead_extra)
     check("healthy remotes print no REMOTE_EXTRA", "REMOTE_EXTRA" not in clean, clean)
+    two_live = probe(FAKE_REMOTES="origin upstream")
+    check("a live extra remote prints no REMOTE_EXTRA",
+          "REMOTE_EXTRA" not in two_live and "REMOTE=## main" in two_live, two_live)
     no_origin = probe(FAKE_DEAD_REMOTE="1", FAKE_REMOTES="upstream")
     check("without origin, every remote is fetched", "REMOTE=error" in no_origin, no_origin)
     failed_auth = probe(FAKE_AUTH_RC="1")

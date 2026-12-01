@@ -550,7 +550,9 @@ def _():
     mod = _load_send_review_with_store(get_store)
     mod.get_client = lambda: object()
     mod.call_claude = lambda client, **kw: {
-        "parsed": {"today": [{"project": "p", "paragraphs": ["x"]}], "week": []},
+        # A week entry too, so the test passes on a Saturday (weekly) run.
+        "parsed": {"today": [{"project": "p", "paragraphs": ["x"]}],
+                   "week": [{"project": "p", "paragraphs": ["w"]}]},
         "duration_ms": 10, "awake_ms": 10, "input_tokens": 1, "output_tokens": 1,
     }
 
@@ -566,6 +568,44 @@ def _():
     assert result is None, "dry run should return cleanly"
     assert "(dry run, not sent)" in out.getvalue(), out.getvalue()
     assert turso.closed, "turso store handle leaked"
+
+
+@test("main: a Saturday send whose model drops the week exits 1, sends nothing")
+def _():
+    import os
+    from datetime import datetime as _dt
+
+    os.environ["ANTHROPIC_API_KEY"] = "test-key"
+    daily = [{"date": "2026-11-06", "project": "raconte", "summary": "Shipped the exporter.",
+              "prompt_count": 3, "session_count": 1}]
+    turso = _FakeTursoStore(daily_1d=daily, weekly=daily, rollups=[])
+    mod = _load_send_review_with_store(lambda backend=None: turso)
+
+    class _Saturday(_dt):
+        @classmethod
+        def now(cls, tz=None):
+            return _dt(2026, 11, 7, 2, 30)
+
+    mod.datetime = _Saturday
+    mod.get_client = lambda: object()
+    mod.call_claude = lambda client, **kw: {
+        "parsed": {"today": [{"project": "p", "paragraphs": ["x"]}], "week": []},
+        "duration_ms": 10, "awake_ms": 10, "input_tokens": 1, "output_tokens": 1,
+    }
+    sent = []
+    mod.send_email = lambda *a: sent.append(a)
+    saved_argv = sys.argv
+    sys.argv = ["send-review.py"]
+    try:
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            mod.main()
+    except SystemExit as e:
+        assert e.code == 1, e.code
+    else:
+        raise AssertionError("weekly send with empty week should exit 1")
+    finally:
+        sys.argv = saved_argv
+    assert not sent, "nothing should be sent"
 
 
 # --- R10/R11/R12: the review email is content from the model, markup from us.

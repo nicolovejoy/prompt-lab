@@ -49,9 +49,11 @@ if [ "$in_repo" = 1 ]; then
   extra_dead=""
   if git remote 2>/dev/null | grep -qx origin; then
     fetch_out="$(git fetch --quiet --prune origin 2>&1)"; fetch_rc=$?
-    for r in $(git remote 2>/dev/null | grep -vx origin); do
-      git fetch --quiet --prune "$r" >/dev/null 2>&1 || extra_dead="$extra_dead $r"
-    done
+    if [ "$fetch_rc" -eq 0 ]; then
+      for r in $(git remote 2>/dev/null | grep -vx origin); do
+        git fetch --quiet --prune "$r" >/dev/null 2>&1 || extra_dead="$extra_dead $r"
+      done
+    fi
   else
     fetch_out="$(git fetch --quiet --all --prune 2>&1)"; fetch_rc=$?
   fi
