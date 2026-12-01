@@ -196,7 +196,9 @@ backfilled rows) all landed 2026-09-07.
 **`docs/nightly-pipeline-plan.md`: steps 1, 2, 3 and 5 are DONE (2026-08-29,
 narrative in `docs/history.md`).**
 Step 4 remains mostly absorbed (report catch-up done; reader catch-up
-otherwise still optional) and unbuilt beyond that.
+otherwise still optional) and unbuilt beyond that. **Closed 2026-12-01, not
+built:** the only gap left was late review emails for nights the laptop was
+off, and a late batch is worse than skipping (see the plan's status).
 
 **Still outstanding: step 2's sleeping-host test**, and it needs a real
 overnight rather than a healthy awake host (an awake, online laptop passes it

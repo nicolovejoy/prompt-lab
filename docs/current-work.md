@@ -14,7 +14,6 @@ Trimmed 2026-11-14; the long version is this file's git history.
 - **Review emails after the design pass.** Read a few built since 2026-11-05 and judge the layout.
 - **ntz-conveyor in `~/src/mini-rescue/`.** Kept until person-tracking confirms its gitignored `db.sqlite3` data lives elsewhere (asked 2026-11-03).
 - **Open issues:** #43 sign-ins panel (waits on a second reader), #9 beacon fan-out, #85 second language for `/localize`.
-- **Nightly pipeline step 4** (outstanding-work queries for the readers) is unbuilt. Report catch-up already covers most of it.
 
 ## Waiting on other repos
 
