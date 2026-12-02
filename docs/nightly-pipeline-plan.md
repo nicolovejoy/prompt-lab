@@ -1,6 +1,6 @@
 # Nightly pipeline: one ordered run, not four racing agents
 
-Status reviewed 2026-09-14: Mostly shipped: steps 1, 2, 3 and 5 are complete. Sleeping-host acceptance remains outstanding; see current-work.md. The original plan below is retained for context.
+Status reviewed 2026-09-14: Mostly shipped: steps 1, 2, 3 and 5 are complete. Sleeping-host acceptance was accepted 2026-12-01 on a month of nightly emails sent (see history.md). The original plan below is retained for context.
 
 Step 4 closed 2026-12-01, not built (Nico's call). Synthesis already backfills
 missed days and the report already runs when its half-month has none, so the

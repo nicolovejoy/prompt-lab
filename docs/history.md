@@ -200,6 +200,11 @@ otherwise still optional) and unbuilt beyond that. **Closed 2026-12-01, not
 built:** the only gap left was late review emails for nights the laptop was
 off, and a late batch is worse than skipping (see the plan's status).
 
+**Accepted 2026-12-01 without a staged test:** the review email went out with a
+Resend id every night from 2026-11-06 to 2026-12-01 except 11-16 (a JSON-text
+parsing bug, fixed in #130), which is a month of real mornings doing what the
+staged test was meant to show. The original note follows.
+
 **Still outstanding: step 2's sleeping-host test**, and it needs a real
 overnight rather than a healthy awake host (an awake, online laptop passes it
 either way, which is exactly why it needs staging). With the machine

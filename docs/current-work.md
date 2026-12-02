@@ -12,8 +12,8 @@ Trimmed 2026-11-14; the long version is this file's git history.
   - A recursive read that names no file: `grep -rn KEY .`, and its twin with a catch-all pattern, `find . -name "*" -exec cat {} +`.
   - A file printed by a command that is not on the reader list: `cp .env /dev/stdout`, `diff`, `jq -R`, `dd`, `tac`, `nl`, `paste`, `git diff --no-index`. Also a reader the list cannot see: `$(which cat) .env`, `{cat,.env}`.
 - **Review emails after the design pass.** Read a few built since 2026-11-05 and judge the layout.
-- **ntz-conveyor in `~/src/mini-rescue/`.** Kept until person-tracking confirms its gitignored `db.sqlite3` data lives elsewhere (asked 2026-11-03).
-- **Open issues:** #43 sign-ins panel (waits on a second reader), #9 beacon fan-out, #85 second language for `/localize`.
+- **ntz-conveyor in `~/src/mini-rescue/`.** Kept until person-tracking confirms its gitignored `db.sqlite3` data lives elsewhere (asked 2026-11-03). person-tracking is mothballed for now (Nico, 2026-12-01), so no answer is coming: leave the checkout alone until the project wakes up.
+- **Open issues:** #43 sign-ins panel (waits on a second reader), #85 second language for `/localize`. #9 closed 2026-12-01: the beacon shipped; fan-out to more sites is each site's work via handoff.
 
 ## Waiting on other repos
 
