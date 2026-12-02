@@ -998,7 +998,6 @@
       }
       if (parts[0] === 'about') return { view: 'about' };
       if (parts[0] === 'visitors') return { view: 'visitors' };
-      if (parts[0] === 'todos') return { view: 'todos' };
       if (parts[0] === 'health') return { view: 'health' };
       if (parts[0] === 'more') return { view: 'more' };
       return { view: 'home' };
@@ -1290,7 +1289,6 @@
     // mixing them put "Log out" the same distance from your thumb as "Costs".
     const NAV = [
       ['activity', 'Activity', '#/activity'],
-      ['todos',    'Todos',    '#/todos'],
       ['costs',    'Costs',    '#/costs'],
       ['visitors', 'Visitors', '#/visitors'],
       ['health',   'Health',   '#/health'],
@@ -1658,7 +1656,6 @@
           ${route.view === 'visitors' && (role === 'admin'
             ? html`<${VisitorsOverview} />`
             : html`<p style="color: var(--text-secondary); padding: var(--sp-5) 0">Admins only.</p>`)}
-          ${route.view === 'todos' && html`<${TodosView} overview=${overview} />`}
           ${route.view === 'health' && (role === 'admin'
             ? html`<${HealthView} onUnauthorized=${() => setAuthed(false)} />`
             : html`<p style="color: var(--text-secondary); padding: var(--sp-5) 0">Admins only.</p>`)}
@@ -2185,157 +2182,6 @@
       `;
     }
 
-    // ---- Todos (open GitHub issues across all your repos) ----
-    let todosMemo = null;     // by-repo payload
-
-    function TodosView({ overview }) {
-      const [data, setData] = useState(todosMemo);
-      const [loading, setLoading] = useState(!todosMemo);
-      const [expanded, setExpanded] = useState({});  // project -> bool
-      const [showAll, setShowAll] = useState(false);  // tracked projects only vs every owned repo
-      const [query, setQuery] = useState('');
-
-      useEffect(() => {
-        if (todosMemo) { setData(todosMemo); setLoading(false); }
-        let alive = true;
-        api('/api/todos')
-          .then(d => { todosMemo = d; if (alive) { setData(d); setLoading(false); } })
-          .catch(e => { if (alive && !todosMemo) { setData({ error: e.message }); setLoading(false); } });
-        return () => { alive = false; };
-      }, []);
-
-      const header = html`
-        <h1 class="page-title">Todos</h1>
-        <div style="font-size: var(--fs-body); color: var(--text-secondary); margin: var(--sp-1) 0 var(--sp-4)">
-          Open GitHub issues, grouped by project.
-        </div>`;
-
-      if (loading && !data) return html`<div>${header}<div class="cost-placeholder">Loading todos…</div></div>`;
-      if (!data || data.error) return html`<div>${header}<div class="cost-placeholder">Couldn't load todos.${data?.error ? ' (' + data.error + ')' : ''}</div></div>`;
-      if (data.configured === false) return html`<div>${header}
-        <div class="cost-placeholder">
-          GitHub isn't connected. Set a <code>GITHUB_TOKEN</code> (read access to issues)
-          in the Vercel project env and redeploy.
-        </div></div>`;
-
-      const projects = data.projects || {};
-      const allNames = Object.keys(projects).sort((a, b) =>
-        projects[b].length - projects[a].length || a.localeCompare(b));
-      if (!allNames.length) return html`<div>${header}
-        <div class="empty">No open issues.</div></div>`;
-
-      // Tracked = projects the dashboard knows about (canonical names). The
-      // endpoint already folds repo→canonical, so these match. Null until the
-      // overview loads, in which case nothing is hidden.
-      const tracked = overview
-        ? new Set([...(overview.all_projects || []), ...Object.keys(overview.by_project || {})])
-        : null;
-      const isTracked = (p) => !tracked || tracked.has(p);
-      const hiddenNames = allNames.filter(p => !isTracked(p));
-      const hiddenRepos = hiddenNames.length;
-      const scoped = showAll ? allNames : allNames.filter(isTracked);
-
-      // Search filters issues within the scoped repos by title / label /
-      // #number / repo name.
-      const q = query.trim().toLowerCase();
-      const matches = (iss, p) => !q
-        || (iss.title || '').toLowerCase().includes(q)
-        || ('#' + iss.number).includes(q)
-        || p.toLowerCase().includes(q)
-        || (iss.labels || []).some(lb => lb.toLowerCase().includes(q));
-      const filtered = scoped
-        .map(p => ({ p, issues: projects[p].filter(iss => matches(iss, p)) }))
-        .filter(x => x.issues.length > 0);
-
-      const shownTotal = filtered.reduce((s, x) => s + x.issues.length, 0);
-
-      const labelColor = (name) => {
-        let hash = 0;
-        for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) | 0;
-        return `hsl(${Math.abs(hash) % 360}, 45%, 45%)`;
-      };
-
-      // While searching, force every matching repo open so hits are visible.
-      const isOpenFor = (p) => q ? true : !!expanded[p];
-      const allOpen = filtered.every(x => isOpenFor(x.p));
-      const toggleAll = () => {
-        const next = {};
-        if (!allOpen) filtered.forEach(x => { next[x.p] = true; });
-        setExpanded(next);
-      };
-      const toggle = (p) => setExpanded(e => ({ ...e, [p]: !e[p] }));
-
-      const searchBox = html`
-        <input class="tap" type="text" placeholder="Search issues — title, label, #number, repo"
-          value=${query} onInput=${e => setQuery(e.target.value)}
-          style="width: 100%; box-sizing: border-box; margin-bottom: 14px; padding: var(--sp-2) var(--sp-3);
-                 font-size: var(--fs-md); font-family: inherit; color: var(--text);
-                 background: var(--card); border: 1px solid var(--border); border-radius: var(--r-lg)" />`;
-
-      // ---- by project (default) ----
-      return html`
-        <div>
-          ${header}
-          ${searchBox}
-
-          <div style="display: flex; align-items: baseline; gap: 14px; margin-bottom: var(--sp-4); flex-wrap: wrap">
-            <div style="font-size: var(--fs-4xl); font-weight: 700; color: var(--accent-light)">${shownTotal}</div>
-            <div style="font-size: var(--fs-body); color: var(--text-secondary)">
-              ${q ? 'matching' : 'open'} across ${filtered.length} project${filtered.length === 1 ? '' : 's'}
-            </div>
-            <div style="margin-left: auto; display: flex; gap: var(--sp-3); align-items: baseline">
-              ${(showAll || hiddenRepos > 0) && html`
-                <button class="tap" onClick=${() => setShowAll(s => !s)}
-                  style="font-size: var(--fs-body-sm); color: var(--link); background: none; border: none;
-                         cursor: pointer; font-family: inherit">
-                  ${showAll ? 'Prompt Lab projects only' : `Show all repos (+${hiddenRepos})`}
-                </button>`}
-              <button class="tap" onClick=${toggleAll}
-                style="font-size: var(--fs-body-sm); color: var(--link); background: none; border: none;
-                       cursor: pointer; font-family: inherit">
-                ${allOpen ? 'Collapse all' : 'Expand all'}
-              </button>
-            </div>
-          </div>
-
-          ${filtered.length === 0
-            ? html`<div class="empty">No issues match “${query}”.</div>`
-            : filtered.map(({ p, issues }) => {
-            const isOpen = isOpenFor(p);
-            return html`
-            <div style="border-bottom: 1px solid var(--border)">
-              <div style="display: flex; align-items: center; gap: var(--sp-2); padding: 10px 0; cursor: pointer"
-                   onClick=${() => toggle(p)}>
-                <span style="font-size: var(--fs-body-sm); color: var(--text-secondary); width: 10px; flex: none">${isOpen ? '▾' : '▸'}</span>
-                <span style="font-size: var(--fs-lg); font-weight: 600; min-width: 0; overflow-wrap: anywhere"
-                      role="button" tabindex="0" aria-expanded=${isOpen ? 'true' : 'false'}
-                      onKeyDown=${onActivate(() => toggle(p))}>${p}</span>
-                <span style="font-size: var(--fs-body-sm); color: var(--text-secondary); flex: none">${issues.length}${q && issues.length !== projects[p].length ? '/' + projects[p].length : ''}</span>
-                ${!isTracked(p) && html`<span style="font-size: var(--fs-xs); color: var(--text-secondary); border: 1px solid var(--border); border-radius: var(--r-lg); padding: 0 5px">not in Prompt Lab</span>`}
-                <a class="tap" href=${'#/project/' + encodeURIComponent(p)} onClick=${(e) => e.stopPropagation()}
-                   style="margin-left: auto; flex: none; white-space: nowrap; font-size: var(--fs-body-sm); color: var(--link); cursor: pointer; text-decoration: none">
-                  project →
-                </a>
-              </div>
-              ${isOpen && html`
-                <div style="padding: 0 0 10px 18px">
-                  ${issues.map(iss => html`
-                    <a href=${iss.url} target="_blank" rel="noopener"
-                       style="display: flex; align-items: baseline; gap: var(--sp-2); padding: 6px 0;
-                              text-decoration: none; color: var(--text); border-top: 1px solid var(--border)">
-                      <span style="font-size: var(--fs-body-sm); color: var(--text-secondary); font-variant-numeric: tabular-nums; flex: none">#${iss.number}</span>
-                      <span style="font-size: var(--fs-md); flex: 1; min-width: 0">${iss.title}</span>
-                      ${iss.labels.map(lb => html`
-                        <span class="chip chip-outlined" style="flex: none; --dot: ${labelColor(lb)}">
-                          <span class="dot"></span>${lb}</span>`)}
-                      <span style="font-size: var(--fs-body-sm); color: var(--text-secondary); flex: none">${timeAgo(iss.updated_at)}</span>
-                    </a>`)}
-                </div>`}
-            </div>`;
-          })}
-        </div>`;
-    }
-
     // <pure>
     // Pure helpers: no DOM, no Preact, nothing from outside this block.
     // scripts/test_frontend_pure.mjs lifts the block out by its markers and
@@ -2500,8 +2346,8 @@
       return Number.isFinite(total) && total > 0 ? `${(v / total * 100).toFixed(0)}%` : '';
     }
     // The home-screen tab bar is a function of role (R14, D8). An admin gets
-    // Health in the bar and reaches Todos from More; a reader has neither
-    // Visitors nor Health, so keeps Todos. Everything the bar doesn't name
+    // Health in the bar; a reader has neither Visitors nor Health, so gets
+    // one tab fewer. Everything the bar doesn't name
     // lives behind More. A project or day page is reached from inside a view,
     // so it highlights nothing rather than pretending to belong to one tab.
     // A chart is one tab stop, not one per bar (Health had 360+): the arrow
@@ -2520,14 +2366,14 @@
       return [
         ['home', 'Home', '#/'],
         ['activity', 'Activity', '#/activity'],
-        role === 'admin' ? ['health', 'Health', '#/health'] : ['todos', 'Todos', '#/todos'],
+        ...(role === 'admin' ? [['health', 'Health', '#/health']] : []),
         ['costs', 'Costs', '#/costs'],
         ['more', 'More', '#/more'],
       ];
     }
     function currentTab(view, role) {
       if (tabsFor(role).some(([v]) => v === view)) return view;
-      return ['visitors', 'health', 'todos', 'about'].includes(view) ? 'more' : null;
+      return ['visitors', 'health', 'about'].includes(view) ? 'more' : null;
     }
     // </pure>
 

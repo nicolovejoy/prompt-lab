@@ -444,10 +444,10 @@ test('spacing is tokens: no raw 4/8/12/16/24/32px in padding, margin or gap outs
   for (const n of ['--sp-1', '--sp-2', '--sp-3', '--sp-4', '--sp-5', '--sp-6']) assert.ok(dark[n], `:root must define ${n}`);
 });
 
-test('tab bar: admin gets Health, reader keeps Todos', () => {
+test('tab bar: admin gets Health, reader gets one tab fewer', () => {
   const views = (role) => pure.tabsFor(role).map(([v]) => v);
   assert.deepEqual(views('admin'), ['home', 'activity', 'health', 'costs', 'more']);
-  assert.deepEqual(views('reader'), ['home', 'activity', 'todos', 'costs', 'more']);
+  assert.deepEqual(views('reader'), ['home', 'activity', 'costs', 'more']);
   assert.deepEqual(views(null), views('reader'), 'unknown role gets the reader bar');
   assert.deepEqual(pure.tabsFor('admin')[2], ['health', 'Health', '#/health']);
 });
@@ -455,9 +455,8 @@ test('tab bar: admin gets Health, reader keeps Todos', () => {
 test('tab bar: current tab by role', () => {
   const cur = pure.currentTab;
   assert.equal(cur('health', 'admin'), 'health');
-  assert.equal(cur('todos', 'admin'), 'more', 'admin reaches Todos from More');
   assert.equal(cur('visitors', 'admin'), 'more');
-  assert.equal(cur('todos', 'reader'), 'todos');
+  assert.equal(cur('todos', 'reader'), null, 'Todos is gone');
   assert.equal(cur('health', 'reader'), 'more', 'unchanged reader behaviour');
   assert.equal(cur('about', 'reader'), 'more');
   assert.equal(cur('home', 'admin'), 'home');

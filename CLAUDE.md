@@ -13,7 +13,7 @@ The canonical UI is `web/`. Former local UI/scanner source is in `archive/`.
 cd web && vercel --prod
 ```
 
-Env vars needed in Vercel: `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `AUTH_SECRET`, `ANTHROPIC_API_KEY`, `GITHUB_TOKEN` (read-only PAT for the Todos page; optional `GITHUB_USER`, defaults to `nicolovejoy`)
+Env vars needed in Vercel: `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `AUTH_SECRET`, `ANTHROPIC_API_KEY`. (`GITHUB_TOKEN` went with the Todos page, removed 2026-12-01.)
 
 To self-host: fork the repo, create a Turso database, set the env vars above, deploy `web/` to Vercel.
 

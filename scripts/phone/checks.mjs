@@ -256,7 +256,6 @@ const ROUTES = [
   ['home', '#/', '.timeline-entry'],                   // the stream needs /api/overview
   ['activity', '#/activity', 'text="By project"'],
   ['costs', '#/costs', 'text="By project"'],
-  ['todos', '#/todos', 'text=open across'],
   ['health', '#/health', 'text=Reading the strip'],    // needs the report AND the archive
   ['about', '#/about', 'text=Ask a question'],         // needs the admin login
   ['day', '#/day/' + labDay(1), 'text=API spend'],
@@ -300,7 +299,7 @@ function baseline([name, hash, ready], profile) {
 
 // Standing explanations per route. On a phone each folds behind one line; on a
 // wide screen it sits in full where it always did.
-const NOTES = { visitors: 1, home: 1, activity: 1, costs: 1, health: 2, project: 1, about: 0, day: 0, todos: 0 };
+const NOTES = { visitors: 1, home: 1, activity: 1, costs: 1, health: 2, project: 1, about: 0, day: 0 };
 
 async function pageNotes(page, t, name, profile) {
   const want = NOTES[name];
@@ -802,8 +801,9 @@ CHECKS.push({
     await page.locator('.nav-toggle').tap();
     const entries = page.locator('.nav-drop.open .header-btn');
     const labels = (await entries.allInnerTexts()).map((s) => s.trim());
-    t.ok(['Activity', 'Todos', 'Costs', 'Visitors', 'Health'].every((l) => labels.includes(l)),
-      `admin menu lists the five destinations (${labels.join(', ')})`);
+    t.ok(['Activity', 'Costs', 'Visitors', 'Health'].every((l) => labels.includes(l)),
+      `admin menu lists the four destinations (${labels.join(', ')})`);
+    t.ok(!labels.includes('Todos'), 'the menu offers no Todos');
     const small = await smallTargets(page);
     t.ok(small.length === 0, `open menu: every entry is at least 44px tall (${small.map((s) => `${s.what} ${s.h}`).join('; ')})`);
     const m = await pageOverflow(page);
@@ -822,7 +822,7 @@ CHECKS.push({
     await page.locator('.nav-toggle').tap();
     const labels = (await page.locator('.nav-drop.open .header-btn').allInnerTexts()).map((s) => s.trim());
     t.ok(!labels.includes('Visitors') && !labels.includes('Health'), `a reader is offered no Visitors or Health (${labels.join(', ')})`);
-    t.ok(['Activity', 'Todos', 'Costs'].every((l) => labels.includes(l)), 'a reader keeps Activity, Todos and Costs');
+    t.ok(['Activity', 'Costs'].every((l) => labels.includes(l)), 'a reader keeps Activity and Costs');
   },
 });
 
@@ -884,7 +884,7 @@ CHECKS.push({
 
 // Launched from the home screen, a bottom tab bar replaces the Menu button.
 const TABS = ['home', 'activity', 'health', 'costs', 'more'];
-const READER_TABS = ['home', 'activity', 'todos', 'costs', 'more'];
+const READER_TABS = ['home', 'activity', 'costs', 'more'];
 
 CHECKS.push({
   name: 'tabbar', profile: 'standalone', hash: '#/', ready: 'text=Active projects',
@@ -945,10 +945,9 @@ CHECKS.push({
   async run(page, t) {
     const bar = page.locator('[data-test="tab-bar"]');
     const views = await bar.locator('[data-test="tab"]').evaluateAll((els) => els.map((e) => e.dataset.view));
-    t.ok(JSON.stringify(views) === JSON.stringify(READER_TABS), `the reader bar is unchanged (${views.join(', ')})`);
-    await bar.locator('[data-view="todos"]').tap();
-    await page.waitForFunction(() => location.hash === '#/todos');
-    t.ok(await bar.locator('[data-view="todos"]').getAttribute('aria-current') === 'page', 'Todos is current for a reader');
+    t.ok(JSON.stringify(views) === JSON.stringify(READER_TABS), `a reader gets four tabs (${views.join(', ')})`);
+    const boxes = await bar.locator('[data-test="tab"]').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().width)));
+    t.ok(Math.max(...boxes) - Math.min(...boxes) <= 2, `the four tabs share the width equally (${boxes.join(', ')})`);
   },
 });
 
@@ -958,7 +957,8 @@ CHECKS.push({
     // The runner's shot comes after the tap below, on Visitors.
     await page.screenshot({ path: path.join(SHOTS, 'more-admin-viewport.png') });
     const text = await page.locator('[data-test="more-list"]').innerText();
-    for (const label of ['Todos', 'Visitors', 'About', 'Log out']) t.ok(text.includes(label), `More lists ${label}`);
+    for (const label of ['Visitors', 'About', 'Log out']) t.ok(text.includes(label), `More lists ${label}`);
+    t.ok(!text.includes('Todos'), 'More offers no Todos');
     t.ok(!text.includes('Health'), 'More does not repeat Health, which the bar names');
     const small = await smallTargets(page);
     t.ok(small.length === 0, `every row is at least 44px tall (${small.map((s) => `${s.what} ${s.h}`).join('; ')})`);
@@ -966,11 +966,6 @@ CHECKS.push({
     await page.waitForFunction(() => location.hash === '#/visitors');
     t.ok(await page.locator('[data-test="tab-bar"] [data-view="more"]').getAttribute('aria-current') === 'page',
       'Visitors keeps More highlighted');
-    await page.locator('[data-test="tab-bar"] [data-view="more"]').tap();
-    await page.locator('[data-test="more-list"]').getByText('Todos', { exact: true }).tap();
-    await page.waitForFunction(() => location.hash === '#/todos');
-    t.ok(await page.locator('[data-test="tab-bar"] [data-view="more"]').getAttribute('aria-current') === 'page',
-      'Todos (admin) keeps More highlighted');
   },
 });
 

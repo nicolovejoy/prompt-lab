@@ -30,7 +30,6 @@ const ROUTES = [
   ['project', '#/project/alpha-app', 'text=Trajectory'],
   ['activity', '#/activity', 'text="By project"'],
   ['visitors', '#/visitors', 'text=By site'],
-  ['todos', '#/todos', null],
   ['login', '#/', 'text=Sign in to continue', { loggedOut: true }],
 ];
 
