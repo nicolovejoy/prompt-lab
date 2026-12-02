@@ -73,7 +73,3 @@ UPTIMEROBOT_API_KEY=op://dev-secrets/UptimeRobot/api-key
 # When the monitors exist, add an item "Prompt Lab Heartbeats" in dev-secrets
 # with fields review / synthesizer / cost-pull / report, then declare the four
 # HEARTBEAT_URL_<JOB> variables here pointing at those fields.
-
-# Cross-project Todos page: read-only PAT for open-issue search (web/api/todos.py).
-# Also set this in the Vercel project env. GITHUB_USER defaults to nicolovejoy.
-GITHUB_TOKEN=op://dev-secrets/PromptLabs GitHub Personal Access Token 2/token

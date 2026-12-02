@@ -265,39 +265,6 @@ function day(date) {
   };
 }
 
-const ISSUE_TITLES = [
-  'Empty state on the export screen says nothing useful',
-  'Upload resumes from the wrong chunk after a dropped connection',
-  'Settings save button stays disabled after an undo',
-  'Dark theme: chart axis labels are unreadable',
-  'Add a keyboard shortcut for the search box',
-  'Invoice totals round the wrong way on refunds',
-  'Flaky timing test in the full suite',
-];
-const LABELS = [['bug'], ['enhancement'], [], ['bug', 'ux'], ['docs']];
-
-function todos() {
-  const projects = {};
-  // One repo the overview does not know, so the "Show all repos" toggle renders.
-  const names = [...PROJECT_NAMES.slice(0, 9), 'scratch-experiments'];
-  names.forEach((p, k) => {
-    const rnd = seeded(seedOf('todos' + p));
-    const n = 1 + (k % 4);
-    projects[p] = Array.from({ length: n }, (_, j) => ({
-      title: ISSUE_TITLES[Math.floor(rnd() * ISSUE_TITLES.length)],
-      number: 10 + k * 7 + j,
-      repo: p,
-      url: 'https://code.example/' + p + '/issues/' + (10 + k * 7 + j),
-      labels: LABELS[(k + j) % LABELS.length],
-      comments: j,
-      created_at: labDay(40 + j) + 'T17:00:00Z',
-      updated_at: labDay(k + j) + 'T17:00:00Z',
-    }));
-  });
-  const total = Object.values(projects).reduce((s, l) => s + l.length, 0);
-  return { configured: true, projects, total };
-}
-
 // Eleven health targets and twelve uptime monitors, all on .example hosts.
 const TARGETS = [
   'alpha-app.example', 'bravo-site.example', 'charlie-tool.example', 'delta-lab.example',
@@ -408,7 +375,6 @@ export function apiFixture(pathname, searchParams, method = 'GET') {
   if (pathname === '/api/project') return ok(projectPage(searchParams.get('name')));
   // Likewise today and the two days before it: any date gets a full day.
   if (pathname === '/api/day') return ok(day(searchParams.get('date')));
-  if (pathname === '/api/todos') return ok(todos());
   if (pathname === '/api/health_report') return ok(healthReport());
   if (pathname === '/api/uptime_overview') return ok(uptimeOverview(searchParams.get('days')));
   // Anything a check did not plan for is marked missing; the runner turns each
