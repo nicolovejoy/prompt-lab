@@ -13,14 +13,13 @@ Trimmed 2026-11-14; the long version is this file's git history.
   - A reader the list cannot see: `$(which cat) .env`, `{cat,.env}`, or one not on the list.
   - `strip_heredocs` takes a `<<` inside quotes for a heredoc. It tests only the line that opens the heredoc for a shell name, so a heredoc on a line that also runs `bash` or `docker` is read as shell, and one piped to a shell from a later line (`{ cat <<EOF` ... `} | bash`, or `python3` with the `<<EOF` on a continuation line) is not checked.
   - In an interpreter heredoc, `op inject` without `-o`, `op run` with a child that prints the environment, and `op item create --format`.
-- **Review emails after the design pass.** Read a few built since 2026-11-05 and judge the layout.
 - **ntz-conveyor in `~/src/mini-rescue/`.** Kept until person-tracking confirms its gitignored `db.sqlite3` data lives elsewhere (asked 2026-11-03). person-tracking is mothballed for now (Nico, 2026-12-01), so no answer is coming: leave the checkout alone until the project wakes up.
 - **`/readup` does not check a Fossil remote.** ear-worm's checkout has a default remote configured (seen 2026-12-04; not tested that it answers), but `readup-checks.sh` still reports `REMOTE=fossil-unchecked` for any Fossil checkout.
 - **Open issues:** #43 sign-ins panel (waits on a second reader), #85 second language for `/localize`. #9 closed 2026-12-01: the beacon shipped; fan-out to more sites is each site's work via handoff.
 
 ## Waiting on other repos
 
-- Playwright 1.60.0 cannot install on GitHub's ubuntu-26.04 runners; 1.62.1 and later can. prntd, split-recording and musicforge are fixed. bakerylouise-v1 was told 2026-11-09; it does not pin Playwright and its CI result has not been checked.
+- Playwright 1.60.0 cannot install on GitHub's ubuntu-26.04 runners; 1.62.1 and later can. prntd, split-recording and musicforge are fixed. bakerylouise-v1 was told 2026-11-09 and is not fixed (checked 2026-12-04): its lockfile holds 1.60.0, CI runs on `ubuntu-latest`, and no CI run has happened since 2026-09-19, so the next push there is the first test.
 - Two Pi leftovers, filed in `~/src/.handoff`: a laptop SSH key into Home Assistant's add-on, and repointing hardcoded `192.168.5.34` to `homeassistant.local`. See `pi-inventory.md`.
 - Tideline needs its own `tideline`-scoped Garm consumer key.
 
