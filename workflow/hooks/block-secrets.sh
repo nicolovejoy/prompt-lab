@@ -77,7 +77,7 @@ name_is_secret() {
 
   # Key and credential names count on a command line only. In a script in
   # another language e.key and opts.key are property reads and "credentials"
-  # is a word: 21 of 85 new blocks in the measured commands were these.
+  # is a word; counting them blocked 19 more of the measured commands.
   [ -n "${ENV_NAMES_ONLY:-}" ] && return 1
 
   # Block key/credential files
@@ -127,8 +127,9 @@ is_in_secrets_dir() {
 #   - HEREDOC_SCRIPT only: the body is another language. `strip_heredocs scripts`
 #     prints those bodies and nothing else; they are checked for an env file
 #     named as written, the secrets directories and op commands. No word in
-#     them is expanded as a wildcard: measured on 28,531 past commands, that
-#     blocked 114 more edit scripts, most for holding a regex such as (.*?).
+#     them is expanded as a wildcard: measured on 28,531 past commands,
+#     expansion blocked 114 more edit scripts, most for a regex such as (.*?).
+#     Of the op checks, only op read, op item get/delete and --reveal look here.
 strip_heredocs() {
   awk -v mode="${1:-cmd}" \
       -v shell="(^|[^A-Za-z0-9_.-])$HEREDOC_SHELL([^A-Za-z0-9_.-]|$)" \
@@ -157,7 +158,7 @@ strip_heredocs() {
 }
 
 # The reader verbs: commands whose output can carry a file's contents.
-VERBS='cat|tac|nl|head|tail|less|more|bat|sed|awk|grep|rg|ag|source|xxd|strings|base64|od|hexdump|dd|cut|paste|tr|sort|uniq|wc|diff|jq|python3?|node|ruby|perl'
+VERBS='cat|tac|nl|head|tail|less|more|bat|sed|awk|grep|rg|ag|source|xxd|strings|base64|od|hexdump|dd|cut|paste|tr|sort|uniq|wc|diff|python3?|node|ruby|perl'
 
 # Mark every * inside a quoted string that reads as a search pattern (as the
 # byte \001). Reads the command on stdin. A quoted string is NOT a pattern, and
@@ -250,7 +251,9 @@ pattern_selects_secret() {
   [ -z "${pat//[*?\/]/}" ] && return 1
   # Bare names for -name and --include, paths for -path and pathspecs: a
   # pattern like */node_modules/* matches neither.
-  for n in .env .env.local x.pem x.key credentials; do
+  local names=".env .env.local x.pem x.key credentials"
+  [ -n "${ENV_NAMES_ONLY:-}" ] && names=".env .env.local"
+  for n in $names; do
     # shellcheck disable=SC2254
     case "$n" in $pat) return 0 ;; esac
     # shellcheck disable=SC2254
@@ -341,7 +344,8 @@ case "$TOOL" in
 
   Bash)
     RAW="$(echo "$INPUT" | jq -r '.tool_input.command // empty')"
-    # Match on the shell syntax only; heredoc bodies are file contents, not paths.
+    # Match on the shell syntax only: a heredoc body is file contents, not
+    # paths, unless a shell runs it (then it stays in CMD; see strip_heredocs).
     CMD="$(printf '%s\n' "$RAW" | strip_heredocs cmd)"
     # Heredoc bodies fed to an interpreter: scripts in another language.
     SCRIPTS="$(printf '%s\n' "$RAW" | strip_heredocs scripts)"
@@ -362,8 +366,9 @@ case "$TOOL" in
     if [ -n "$SCRIPTS" ] && ENV_NAMES_ONLY=1 cmd_mentions_secret_file "$SCRIPTS" literal; then
       block "Script fed to an interpreter names a secret file"
     fi
-    # A writer pointed at the terminal is a reader: cp .env /dev/stdout
-    if grep -qE '/dev/(stdout|stderr|tty|fd/[0-9])' <<<"$CMD" 2>/dev/null && cmd_mentions_secret_file "$CMD"; then
+    # A copier pointed at the terminal is a reader: cp .env /dev/stdout
+    if grep -qE '(^|[|;&(]|\s)(cp|mv|install|ln|rsync|scp)\s' <<<"$CMD" 2>/dev/null \
+        && grep -qE '/dev/(stdout|stderr|tty|fd/[0-9])' <<<"$CMD" 2>/dev/null && cmd_mentions_secret_file "$CMD"; then
       block "Shell command copies a secret file to the terminal"
     fi
     # Redirect-in from a secret file: < .env, < .env.local, <.env

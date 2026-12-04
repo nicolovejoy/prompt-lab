@@ -386,6 +386,9 @@ run allow 'git diff main -- workflow/hooks/block-secrets.sh | head -20'
 run allow 'jq . package.json'
 run allow 'dd if=/dev/zero of=x.bin bs=1 count=1'
 run allow 'echo done > /dev/stderr'
+run allow 'op inject -i .env.tpl -o .env 2>/dev/stderr'
+run allow "jq '.env' settings.json"
+run allow "jq -r '.env.FOO' vercel.json"
 run allow 'cp .env.example .env.local && echo copied > /dev/null'
 
 # A match on an early line, then a long tail: grep -q exits at the first line
