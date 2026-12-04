@@ -1,6 +1,6 @@
 # prompt-lab
 
-**Prompt Lab** — overview dashboard for tracking agent sessions, todos, and themes across projects. Data from `~/.claude/prompt-history.db`.
+**Prompt Lab** — overview dashboard for tracking agent sessions and themes across projects. Data from `~/.claude/prompt-history.db`.
 
 ## Start here
 
@@ -80,7 +80,7 @@ The full chronological log — and the narrative behind everything below, under 
 ### Open
 
 Read `docs/current-work.md` for the current backlog and deferred decisions.
-For workflow work, start with `docs/remove-codex-plan.md`; for operations,
+For operations,
 use `docs/data-and-access.md` and the invariants below. Do not re-open decisions
 marked settled without new evidence or Nico's instruction.
 

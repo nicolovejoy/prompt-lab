@@ -15,13 +15,12 @@ Trimmed 2026-11-14; the long version is this file's git history.
   - In an interpreter heredoc, `op inject` without `-o`, `op run` with a child that prints the environment, and `op item create --format`.
 - **Review emails after the design pass.** Read a few built since 2026-11-05 and judge the layout.
 - **ntz-conveyor in `~/src/mini-rescue/`.** Kept until person-tracking confirms its gitignored `db.sqlite3` data lives elsewhere (asked 2026-11-03). person-tracking is mothballed for now (Nico, 2026-12-01), so no answer is coming: leave the checkout alone until the project wakes up.
+- **`/readup` does not check a Fossil remote.** ear-worm's checkout has a default remote configured (seen 2026-12-04; not tested that it answers), but `readup-checks.sh` still reports `REMOTE=fossil-unchecked` for any Fossil checkout.
 - **Open issues:** #43 sign-ins panel (waits on a second reader), #85 second language for `/localize`. #9 closed 2026-12-01: the beacon shipped; fan-out to more sites is each site's work via handoff.
 
 ## Waiting on other repos
 
-- ear-worm's shared Fossil repo does not exist yet. Until it does, `/readup` reports `REMOTE=fossil-unchecked` and nothing checks a Fossil remote.
-- Playwright 1.60.0 cannot install on GitHub's ubuntu-26.04 runners; 1.62.1 and later can. prntd and split-recording are fixed. musicforge and bakerylouise-v1 were told 2026-11-09.
-- `AGENTS.md` is still committed in musicforge, person-tracking and split-recording. Each repo's call.
+- Playwright 1.60.0 cannot install on GitHub's ubuntu-26.04 runners; 1.62.1 and later can. prntd, split-recording and musicforge are fixed. bakerylouise-v1 was told 2026-11-09; it does not pin Playwright and its CI result has not been checked.
 - Two Pi leftovers, filed in `~/src/.handoff`: a laptop SSH key into Home Assistant's add-on, and repointing hardcoded `192.168.5.34` to `homeassistant.local`. See `pi-inventory.md`.
 - Tideline needs its own `tideline`-scoped Garm consumer key.
 
