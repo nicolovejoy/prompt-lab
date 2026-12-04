@@ -175,94 +175,32 @@ earlier day's `sent_id` (COALESCE in the Turso upsert).
 
 ### Traps that cost real time
 
+The full list is `docs/traps.md`. These bite on ordinary work:
+
 - **`workflow/bin/*` and `workflow/commands/*` run from installed copies under `~/.claude/`**,
   so a committed fix is not live until copied over, per machine. Sweep:
   `for f in workflow/bin/*.sh; do diff -q "$f" ~/.claude/bin/$(basename "$f"); done`.
-- **`work.zsh`'s functions are loaded once, at shell startup (`.zshrc` sources it), and stay
-  in memory after that.** Reinstalling the file underneath an already-open tab does not fix
-  it — that tab keeps running the stale function until it's closed and a new one opened. This
-  produced the exact `-10000 AppleEvent handler failed` symptom of an already-fixed bug,
-  weeks apart, purely because the terminal predated the fix (2026-09-14). Diffing installed
-  vs. repo proves nothing about what a given open tab has loaded.
-- **Ask what sampling window produced any "we tested it, it isn't that."** 10 requests over
-  30s cannot see a 5% pass rate; UptimeRobot v2's log caps at 25 entries and Cloudflare's
-  export at 500, so the oldest entry is a cap artifact, not an onset.
-- **A scheduler is not a dependency mechanism.** launchd coalesces missed intervals onto one
-  wake, so jobs 45 min apart start together. Ordering belongs in `nightly_pipeline.py`.
-- **Never enforce a wall-clock timeout on a host that sleeps.** `time.time()` counts sleep,
-  httpx's monotonic read timeout does not — the "3h19m API call" was a healthy 136s run.
-- **The network gate waits for the morning, and that wall-clock deadline is deliberate.**
-  launchd fires the nightly on the next wake, often a DNS-less dark wake; the gate polls until
-  11:00 local (`NETWORK_DEADLINE_HOUR`), never under 180s awake. Lid shut past 11:00 = missed night.
-- **A plist outlives whatever it points at, and launchd says nothing.**
-  `source <file> && python …` runs nothing when the file is absent — it killed the
-  bi-monthly report twice. A plist repointed at a scratch worktree survives that
-  worktree's deletion: on 2026-09-20 the nightly fired into a directory whose only
-  remaining file was the log recording its own `No such file or directory`. Every
-  reader calls `load_env()`, so invoke python directly through `run-nightly.sh` — and
-  never point a plist at a path you intend to delete.
-- **SQLite's `weekday N` means next-or-SAME day**, so `date(<d>,'weekday 1','-7 days')` files
-  every Monday under the wrong week. Correct bucket: `date(<d>,'weekday 0','-6 days')`.
-- **Turso's `daily_summaries.prompt_version` is perpetually NULL by design** —
-  `merge_summary_parts()` omits it (local provenance). Not a broken sync leg.
-- **The weekly-rollup sync leg selects by `created_at`, never by `week_start`.** A week's
-  rollup is written after the week ends, so a `week_start >= today-7d` window matched it on one
-  Sunday a week and dropped it every other night; a week first rolled up on a Monday never
-  reached Turso at all (week of 2026-10-19, found 10-27). `INSERT OR REPLACE` resets
-  `created_at`, which is what makes it the write time.
-- **`/api/private_history` has no allowlist of its own** — any project, gated solely by
-  `SERVICE_HISTORY_KEY`. The 10-key allowlist is the *public* tier's write gate.
-- **Deep coverage over an autosuspending DB needs a poll interval longer than the
-  suspend window**, not a deeper URL — else the check keeps the DB warm and reports
-  that it answers. Cost garm and byside their Neon CU quota; filed in
-  `scripts/uptimerobot.py`. Load-shedding is not available on our side either: `deep`
-  in `web/api/health_report.py` is descriptive and `_check_target()` requests
-  regardless, so reduce by editing the URL, not the flag.
-- **When two sources disagree about *when*, suspect a display timezone** first. UptimeRobot's
-  account display was UTC-10 and cost two rounds of cross-agent confusion.
-- **Prompt counts step up once on 2026-08-14 and the step is real** — a write-time filter
-  dropped every prompt under 20 chars before then. Backfill is impossible.
+- **Deploy only from `web/`; a root deploy is refused on purpose.** A root deploy once
+  served private files for seven minutes. Don't "fix" it by setting Root Directory to `web`.
+- **A full `sync_to_turso.py` runs past 120s** (it has no `--help`: any run is a real
+  sync). For one upsert-only row write straight to Turso, and never let a sync leg touch
+  `project_metadata`, which is cloud-direct.
 - **`call_claude` streams the request and reassembles it; never switch it back to a
-  one-shot `messages.create`.** A non-streaming call is silent until the whole output exists
-  and hit the 300s read timeout on post-wake mornings; streaming pings every ~30s.
-- **A full `sync_to_turso.py` runs past 120s** — for one upsert-only row write straight to
-  Turso, and never let a sync leg touch `project_metadata`, which is cloud-direct.
-- **Test UptimeRobot alerting on a throwaway monitor, never by flipping a real one to a
-  failing URL** — that writes a fake outage into a permanent ratio, and the archive is never
-  backfilled. Pick a target that returns a real 404 (`garm.prompt-labs.org` does):
-  `https://prompt-labs.org/api/<anything>` returns **200** from the SPA catch-all.
-- **Turso returns `SUM()`/`COUNT()` aggregates as JSON strings** — an explicit `int()` coalesce
-  is load-bearing, or chart math concatenates.
-- **UptimeRobot v2's `custom_uptime_ratio` is a string** (`"100.000-99.980-99.990"`, 1d-7d-30d)
-  — split and float, or every downstream average is text.
-- **The SPA catch-all serves `index.html` with a 200 for unknown paths**, so a health target on
-  a nonexistent path is a permanent false UP. Targets must also be unauthenticated.
-- **`vercel env add` takes no value argument** — it reads one line from stdin and the trailing
-  newline is the *submit*. Never pipe through `tr -d '\n'`, never loop it; verify with
-  `vercel env ls`.
-- **`op inject` substitutes `op://` references inside `#` comments**, and one unresolvable ref
-  aborts the file. `-o .env.local` is not a workflow here (the template unions local + cloud
-  secrets) — append single variables instead.
-- **`web/garm_helper.py` defaults `GARM_GATING` to `on`** — the freeze is a Vercel env var, so
-  an env reset silently turns gating on and fails closed.
-- **The public-draft path regex only matches `/Users/…`** — tilde paths sail through. Human
-  catch only.
-- **Reading `/api/public_history`: the envelope key is `rollups`, not `weekly_rollups`** — the
-  wrong key reports 0 rows on a healthy endpoint.
-- **Deploy only from `web/`; a root deploy is refused on purpose.** The Vercel project's Root
-  Directory is `.`, so `vercel --prod` from the repo root once deployed the whole checkout:
-  `prompt-labs.org` served `reports/`, job logs and real-data screenshots for seven minutes
-  (2026-10-29). Root `vercel.json` + `.vercelignore` now upload nothing and fail the build.
-  Don't "fix" it by setting Root Directory to `web`: that breaks `cd web && vercel --prod`
-  and CI, and a root deploy would still upload every private file.
-- **Vercel log retention is ~1 hour** — post-hoc forensics on a daily cron is not available.
-- **CI ruff is pinned to `0.15.22` — don't unpin.** An unpinned install produced 339 new-rule
-  errors on a docs-only push; local-passing + CI-failing on docs = version drift.
+  one-shot `messages.create`.**
+- **CI ruff is pinned to `0.15.22` — don't unpin.** Local-passing + CI-failing on docs =
+  version drift.
 - **`deploy` has `needs: test`**, so a starved or failing test run shows as *skipped*, not
   failed, and no prod deploy goes out silently.
-- **Three Vercel diagnostics produce false conclusions:** repo-level webhooks (Vercel uses a
-  GitHub App; check `link` on `GET /v9/projects/<id>`), grepping HTML for `_vercel/insights`
-  (randomized path), `githubCommitSha` (stamped on manual deploys). Tell: zero previews ever.
+
+**Read `docs/traps.md` before working on any of these**, each has a trap filed there:
+launchd, plists and the nightly's timing or network gate · timeouts on a host that
+sleeps · SQLite week bucketing · the weekly-rollup sync leg and `prompt_version` ·
+Turso aggregates and UptimeRobot ratios (both arrive as strings) · health targets, the
+SPA catch-all and deep checks over an autosuspending DB · testing UptimeRobot alerting ·
+`vercel env add`, Vercel logs and Vercel diagnostics · `op inject` · `GARM_GATING` ·
+public drafts and reading `/api/public_history` · `/api/private_history` · prompt
+counts before 2026-08-14 · `work.zsh` · any "we tested it, it isn't that" · two sources
+that disagree about when.
 
 ### Testing
 
@@ -310,62 +248,27 @@ binaries and the esm.sh CDN.
 
 ### Settled — don't re-litigate
 
-- **UptimeRobot is the sensor AND the pager; prompt-lab samples nothing and pages for
-  nothing.** 5-min polling, free tier, 3-month retention — a watcher on our own
-  Vercel+Turso+Resend stack would die with the watched. No Pi, no launchd sampler.
-- **The health email's grading lag is deliberate — don't "simplify" it.** Escalation
-  is one day late for a single dead night (the newest remote row is still age 1 the
-  next morning); two dead nights escalate on time via the 2→1 age rule. And a bad
-  night stays red up to 7 days with no acknowledgement path, because re-running the
-  date adds a row and never clears one. Loud-for-a-week was the point.
-- **OAuth is hand-rolled in Python, zero new deps** — a confidential client doing its own
-  code exchange, so the `id_token` arrives over TLS and needs no JWT verification. Spec:
-  `docs/phase2-oauth-plan.md`. `verify_token` requires `role` and `email`
-  **keys** (key-presence, not truthiness) — that subtlety is load-bearing.
-- **No display names in the sign-ins panel** — a name would cost the log's anonymity. When a
-  second reader joins (#43), use a stable opaque per-user id (HMAC of email under a salt).
-- **First-party beacon over Vercel Analytics** — drains are Pro-only, Hobby has no read API.
-  Hosting-neutral, writes cloud-direct.
-- **The public tier's curation is the consumer's job** — the `selected-projects` MDX manifest
-  is the source of truth; `docs/public-allowlist.txt` mirrors it and gates *writes*.
-- **The public-draft division of labour:** the machine refuses anything regex-able (paths,
-  emails, tokens, DB hosts, unedited quotes, prose <15 words or ≥75% similar). The human owns
-  named people/orgs, identifiability-by-description, unreleased plans, sensitive detail.
-- **`private` on `project_metadata` is cosmetic only** — a hide-toggle gating no API.
-  `public_counts` is the real gate.
-- **The nightly jobs run on the LAPTOP and nowhere else, and there is exactly one sender**
-  (2026-08-20) — two loaded readers means two emails a night. The mini runs nothing.
-- **DB ownership is federated — Option B, 2026-08-10.** Raw prompts stay machine-local; each
-  machine pushes processed rows to Turso, the merge point. `daily_summaries` clobber is solved
-  by the per-machine parts table across MACHINES; `weekly_rollups` still isn't, deferred until
-  it bites. For two agents on one machine, the new handoff source uses whole-day context
-  and revision-checked saves (2026-09-14). The paired live check passed. Routine
-  handoff now saves session summaries; explicit full handoff and nightly daily
-  synthesis use revision-checked whole-day saves. See the validation doc for gates.
-- **Prompt ratings are abandoned (2026-08-14)** — columns exist, 0 rows ever rated, no code
-  ever wrote them. They stay (harmless); don't revive without a new idea.
-- **Ask is mothballed, not deleted** — `web/api/ask.py` and the modal are reachable from
-  `#/about`, and deleting it would not drop `ANTHROPIC_API_KEY` (the health email's joke uses it; the Todos by-type classifier that also did was removed 2026-09-28).
-- **Any future account split must *move* `~/.claude/prompt-history.db`, never copy it** — a
-  second copy of every raw prompt is a privacy regression.
-- **The recountly.org UptimeRobot monitor stays until raconte posts teardown notice** in the
-  handoff channel — the site still answers 307; do not delete it as cruft.
-- **Machine-voice convention:** AI-authored text renders italic + muted with `↳ from claude`.
-- **Resend stays on Pro — 2026-09-07, consolidation CANCELLED.** The free plan rested on a
-  wrong count (**11 domains, not ~37**) and `musicforge.org` was never on Resend. Return-path
-  `send.` subdomains consume no slot; `span.`/`mail.` subdomains are separate entries.
-  `musicforge.org`'s SPF must be **extended** (`include:icloud.com`), never replaced.
-- **Garm is active again; the January 2027 sunset is cancelled — 2026-10-29 (#94 closed).**
-  The cancel trigger was met: real per-app admins (Nico's brother on tideline, Eric on
-  musicforge). Garm becomes the one record of who administers which app; apps read it
-  and never copy it (ibuild4you
-  `docs/superpowers/specs/2026-10-29-loop-apps-and-garm-admins-design.md`). prompt-lab
-  carries the plan to garm and the app repos. Its own dashboard stays `GARM_GATING` off.
-- **Codex is retired — 2026-10-16.** Nico stopped using it; stage 1 of
-  `docs/remove-codex-plan.md` removed the Codex command renderer, host-identity
-  branches, AGENTS.md machinery and `cx`/`duet` launchers. History rows keep their
-  `codex:` owners and the `*-codex` project aliases stay so old sessions still read.
-  Don't re-add a second agent path without a new decision.
+One line each; the reasoning is in `docs/settled.md`. Read the entry before proposing
+to change one.
+
+- UptimeRobot is the sensor and the pager; prompt-lab samples nothing and pages for nothing.
+- The health email's grading lag is deliberate, and a bad night stays red up to 7 days.
+- OAuth is hand-rolled in Python with zero new deps; `verify_token` checks key presence.
+- No display names in the sign-ins panel.
+- First-party beacon over Vercel Analytics.
+- The public tier's curation is the consumer's job; the allowlist gates writes.
+- Public drafts: the machine refuses what a regex can catch, the human owns the rest.
+- `private` on `project_metadata` is cosmetic; `public_counts` is the real gate.
+- The nightly jobs run on the laptop and nowhere else, with exactly one sender.
+- DB ownership is federated: raw prompts stay machine-local, Turso is the merge point.
+- Prompt ratings are abandoned.
+- Ask is mothballed, not deleted.
+- An account split must move `~/.claude/prompt-history.db`, never copy it.
+- The recountly.org UptimeRobot monitor stays until raconte posts teardown notice.
+- Machine voice: AI-authored text renders italic and muted with `↳ from claude`.
+- Resend stays on Pro; `musicforge.org`'s SPF is extended, never replaced.
+- Garm is active and its sunset is cancelled; this dashboard stays `GARM_GATING` off.
+- Codex is retired; don't re-add a second agent path without a new decision.
 
 <!-- SHARED-CONVENTIONS:BEGIN v=5450946fc053 — auto-managed, do not edit here; source: prompt-lab/workflow/claude-md-shared.md (edit + re-sync) -->
 ## Shared conventions
