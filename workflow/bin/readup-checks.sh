@@ -158,7 +158,22 @@ else
   if [ $? -ne 0 ]; then
     echo "CI_PROBE=error"; printf '%s\n' "$ci_out" | head -3 | sed 's/^/  /'
   else
-    echo "CI_PROBE=ok"; echo "CI_MAIN:"; printf '%s\n' "$ci_out" | sed 's/^/  /'
+    # A green default branch prints one line, not five runs of JSON (about
+    # 1.4 KB of every readup, 2026-12-03). Green = the newest run succeeded or
+    # is still running. gh emits fields in alphabetical order, so the newest
+    # run's conclusion sits before any free text; anything this cannot read
+    # as green falls through to the full block.
+    ci_first="${ci_out%%\}*}"
+    case "$ci_first" in
+      *'"conclusion":"success"'*|*'"status":"in_progress"'*|*'"status":"queued"'*) ci_green=1 ;;
+      *) ci_green=0 ;;
+    esac
+    echo "CI_PROBE=ok"
+    if [ "$ci_green" = 1 ]; then
+      echo "CI_MAIN=green"
+    else
+      echo "CI_MAIN:"; printf '%s\n' "$ci_out" | sed 's/^/  /'
+    fi
     if [ "$ci_out" = "[]" ] && ls .github/workflows/*.y*ml >/dev/null 2>&1; then
       echo "CI_PROBE_NOTE=workflow-files-exist-but-no-runs"
     fi

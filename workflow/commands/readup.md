@@ -14,7 +14,7 @@ If SessionStart already injected the date, last summary, commits, working-tree s
 ~/.claude/bin/session-context.sh
 ```
 
-Read its output, then continue: registration, remote checks and the full CLAUDE.md read are still required.
+Read its output, then continue: registration and remote checks are still required.
 
 ## Do (in parallel)
 
@@ -24,11 +24,13 @@ Read its output, then continue: registration, remote checks and the full CLAUDE.
    never guess another window's session. Repeating registration in the same
    scoped conversation returns the same row.
 2. Run the bundled read-only checks (fetch, branch tracking, worktrees, resync marker, CLAUDE.md conventions drift and size, handoff flush, CI, public drift) in ONE call: `~/.claude/bin/readup-checks.sh`. It never pulls or modifies the tree. Interpret its output with the table under "Interpreting readup-checks" below.
-3. Read CLAUDE.md in full (focus on Next Steps + project conventions). The hook's injected context covers recent activity, but not project intent.
+3. CLAUDE.md is already in your context: use it for Next Steps and conventions and do not read the file again. Read it only if it is not there.
 4. Other agents on this repo: if the `ListAgents` tool is available, call it and flag any other local or cloud session whose name/task suggests this repo (a cloud agent's work won't show in `git status` at all until it pushes). `ListAgents` missing or erroring → skip silently, never block session start.
 
 Nightly synthesis owns summary backfill. Do not synthesize days during readup.
 Use the recent session summaries in startup context for continuity.
+
+Readup reports; it does not research. Do not open handoff bodies, backlog docs or plans during readup: name the handoff headlines that ask something of this repo and the doc CLAUDE.md points to, and read them when the user picks the work. The one exception is arguments passed with this command.
 
 ## 5. Interpreting readup-checks
 
@@ -42,7 +44,7 @@ One line of behaviour per key. Anything not listed here → say nothing.
   Never apply a fix automatically. Nothing readup writes is ever committed: materializing into a checked-in file is the user's call.
 - `CLAUDE_SIZE`: `due=yes` → one line: CLAUDE.md's own text is `own_bytes` against `limit`; `/workflow-maintenance` trims it (history to `git log` and `docs/history.md`, plans and session notes to `docs/`). Never trim during readup. `due=no` / `absent` / `skip` → silent.
 - `HANDOFF_SYNC=conflict` or `offline` → one line; the entry stays safe locally (conflict: resolve in `~/src/.handoff`; offline: re-run `handoff.sh sync` later). `ok` / `absent` → silent. `error` → one line: handoff sync failed for an unexpected reason; check `handoff.sh sync` by hand.
-- `CI_PROBE=skip` → silent. `CI_PROBE=error` → say ONE line: "couldn't read CI status (`<first indented line>`)". Never report an error as "no CI configured" — you don't know. `CI_PROBE=ok` with `[]` and no `CI_PROBE_NOTE` → no CI, silent. `CI_PROBE_NOTE=workflow-files-exist-but-no-runs` → flag one line (Actions disabled, or every trigger filtered out). Latest run in `CI_MAIN:` (and `CI_BRANCH:` if present) with `conclusion: "success"` or still `in_progress`/`queued` → silent. `failure` / `cancelled` / `timed_out` → ⚠️ line in the summary naming workflow, branch, and how long it's been red (walk `createdAt`/`conclusion` back to the last success). If the workflow YAML has a job with `needs: test`, say so — a red `test` starves it and it shows as *skipped*, never failed. Offer `gh run view <run-id> --log-failed`; don't auto-fix.
+- `CI_PROBE=skip` → silent. `CI_PROBE=error` → say ONE line: "couldn't read CI status (`<first indented line>`)". Never report an error as "no CI configured" — you don't know. `CI_PROBE=ok` with `[]` and no `CI_PROBE_NOTE` → no CI, silent. `CI_PROBE_NOTE=workflow-files-exist-but-no-runs` → flag one line (Actions disabled, or every trigger filtered out). `CI_MAIN=green` → silent (newest run succeeded or is running); same for a `CI_BRANCH:` whose latest run is `success`, `in_progress` or `queued`. A `CI_MAIN:` block whose latest run is `failure` / `cancelled` / `timed_out` → ⚠️ line in the summary naming workflow, branch, and how long it's been red (walk `createdAt`/`conclusion` back to the last success). If the workflow YAML has a job with `needs: test`, say so — a red `test` starves it and it shows as *skipped*, never failed. Offer `gh run view <run-id> --log-failed`; don't auto-fix.
 - `PUBLIC_DRIFT=drift` → **urgent** ⚠️: a project that should be private has rows on the live unauthenticated endpoint. List the project(s)/table(s) from the indented lines and point at `.venv/bin/python scripts/unpublish_public.py <project> --apply` (venv python — the script imports `anthropic` via `claude_api`), or re-run the audit with `--fix`. `config` → flag once: `docs/public-allowlist.txt` missing or empty (a config problem, distinct from drift). `ok` / `skip` → silent. `incomplete` → live Turso data could not be checked (credentials missing or partial); never report it clean. `error` → one line: the audit itself failed (see the indented output) — this is *could not check*, not *ok*.
 
 ## Then

@@ -168,12 +168,14 @@ with tempfile.TemporaryDirectory() as td:
     out = r.stdout
     check("handoff: script exits 0 with fake channel", r.returncode == 0, r.stderr[-300:])
     check("handoff: fresh headline one listed", "FRESH_HEADLINE_ONE" in out)
-    check("handoff: fresh headline two listed", "FRESH_HEADLINE_TWO" in out)
+    check("handoff: this repo's own outgoing headline NOT listed", "FRESH_HEADLINE_TWO" not in out)
     check("handoff: stale headline NOT listed", "STALE_HEADLINE" not in out)
     check("handoff: archived headline NOT listed", "ARCHIVED_HEADLINE" not in out)
     check("handoff: no body text leaks", "BODY_LINE_MUST_NOT_APPEAR" not in out and "second body line" not in out)
-    check("handoff: counts in header", f"peer-{project}.md: 3 active entries, 2 newer than 30d" in out)
-    check("handoff: points at the file for bodies", f"cat ~/src/.handoff/peer-{project}.md" in out)
+    check("handoff: counts in header",
+          f"peer-{project}.md: 3 active entries, 2 newer than 30d, 1 ask something of {project}" in out)
+    check("handoff: says how to read a channel, once",
+          out.count("~/src/.handoff/<channel>.md") == 1 and "## Active" in out)
 
     # Window is overridable (so a repo can widen it) — with 100 days the stale one shows.
     env2 = dict(env, HANDOFF_HEADLINE_DAYS="100")
@@ -197,11 +199,77 @@ with tempfile.TemporaryDirectory() as td:
     out3 = subprocess.run(
         [CTX_SH], cwd=CHECKOUT, capture_output=True, text=True, env=env3
     ).stdout
-    check("handoff: M==0 header still prints", f"peer-{project}.md: 3 active entries, 0 newer than 1d" in out3)
+    check("handoff: M==0 channel is still counted",
+          f"No open asks of {project} in: peer-{project} (3 active, 0 newer than 1d)" in out3)
     check(
         "handoff: M==0 no headlines listed",
         "FRESH_HEADLINE_ONE" not in out3 and "FRESH_HEADLINE_TWO" not in out3 and "STALE_HEADLINE" not in out3,
     )
+
+# 5b. The cap: only fresh headlines that still ask something of this repo, the
+#     newest HANDOFF_HEADLINE_MAX of them. Whatever is not printed must still be
+#     counted, or a hidden entry would read as "nothing waiting".
+with tempfile.TemporaryDirectory() as td:
+    hd = pathlib.Path(td) / ".handoff"
+    (hd / ".git").mkdir(parents=True)
+
+    def day(n):
+        return (datetime.date.today() - datetime.timedelta(days=n)).isoformat()
+
+    (hd / f"peer-{project}.md").write_text(
+        "---\n"
+        f"repos: [peer, {project}]\n"
+        "---\n"
+        "## Active\n\n"
+        f"### {day(9)} peer → {project}: ASK_OLDEST\n\n"
+        f"### {day(2)} peer → {project}: ASK_NEWEST\n\n"
+        f"### {day(5)} peer → {project}: ASK_MIDDLE\n\n"
+        f"### {day(7)} peer → {project}: ASK_THIRD\n\n"
+        f"### {day(1)} peer → {project}: DONE_ONE, nothing needed\n\n"
+        f"### {day(1)} peer → {project}: DONE_TWO received.\n\n"
+        f"### {day(1)} peer → {project}: DONE_THREE; no reply needed\n\n"
+        f"### {day(1)} {project} → peer: OUTGOING\n\n"
+        f"### {day(1)} peer → other, {project}: ASK_TWO_TARGETS\n\n"
+        f"### {day(1)} peer → {project}-archive: OTHER_REPO\n\n"
+        "## Archived\n"
+    )
+    (hd / f"quiet-{project}.md").write_text(
+        "---\n"
+        f"repos: [quiet, {project}]\n"
+        "---\n"
+        "## Active\n\n"
+        f"### {day(1)} {project} → quiet: OUTGOING_ONLY\n\n"
+        "## Archived\n"
+    )
+    (hd / f"odd-{project}.md").write_text(
+        "---\n"
+        f"repos: [odd, {project}]\n"
+        "---\n"
+        "## Active\n\n"
+        f"### {day(1)} NO_ARROW_HEADLINE\n\n"
+        "## Archived\n"
+    )
+    env = hermetic_env(HANDOFF_DIR=str(hd), HANDOFF_BIN="/nonexistent/handoff.sh")
+    out = subprocess.run([CTX_SH], cwd=CHECKOUT, capture_output=True, text=True, env=env).stdout
+    check("cap: the newest three asks are listed, newest first",
+          "ASK_TWO_TARGETS" in out and "ASK_NEWEST" in out and "ASK_MIDDLE" in out
+          and out.index("ASK_TWO_TARGETS") < out.index("ASK_NEWEST") < out.index("ASK_MIDDLE"), out)
+    check("cap: older asks are not listed", "ASK_THIRD" not in out and "ASK_OLDEST" not in out)
+    check("cap: answered headlines are not listed",
+          "DONE_ONE" not in out and "DONE_TWO" not in out and "DONE_THREE" not in out)
+    check("cap: outgoing and other-repo headlines are not listed",
+          "OUTGOING" not in out and "OTHER_REPO" not in out)
+    check("cap: unlisted entries are still counted",
+          f"peer-{project}.md: 10 active entries, 10 newer than 30d, 5 ask something of {project}" in out, out)
+    check("cap: a channel with no ask is named with its count",
+          f"quiet-{project} (1 active, 1 newer than 30d)" in out, out)
+    check("cap: a headline with no arrow is shown, not dropped", "NO_ARROW_HEADLINE" in out)
+    out_max = subprocess.run([CTX_SH], cwd=CHECKOUT, capture_output=True, text=True,
+                             env=dict(env, HANDOFF_HEADLINE_MAX="1")).stdout
+    check("cap: HANDOFF_HEADLINE_MAX narrows it", "ASK_TWO_TARGETS" in out_max and "ASK_NEWEST" not in out_max)
+    out_bad = subprocess.run([CTX_SH], cwd=CHECKOUT, capture_output=True, text=True,
+                             env=dict(env, HANDOFF_HEADLINE_MAX="x")).stdout
+    check("cap: non-numeric HANDOFF_HEADLINE_MAX falls back to 3", "ASK_MIDDLE" in out_bad and "ASK_THIRD" not in out_bad)
 
 # 6. A Fossil checkout under ~/src gets start context too. It used to get none:
 #    "not a git repo" was read as "not a project" (ear-worm, 2026-11-20). Runs

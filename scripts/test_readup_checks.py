@@ -69,7 +69,7 @@ exit 0
 ''')
     executable("gh", '''#!/bin/sh
 if [ "$1" = auth ]; then exit "${FAKE_AUTH_RC:-0}"; fi
-printf '[]\n'
+printf '%s\n' "${FAKE_GH_RUNS:-[]}"
 ''')
     executable("python3", '''#!/bin/sh
 printf '%s\n' "${FAKE_AUDIT_OUTPUT:-audit result}"
@@ -94,6 +94,20 @@ exit "${FAKE_AUDIT_RC:-0}"
         out = probe(FAKE_AUDIT_RC=rc, FAKE_AUDIT_OUTPUT="fixture diagnostic")
         check(f"audit exit {rc} means {state}", f"PUBLIC_DRIFT={state}" in out, out)
         check(f"audit exit {rc} preserves diagnostic", "fixture diagnostic" in out)
+    run = '{"conclusion":"%s","createdAt":"2026-12-02T01:42:10Z","displayTitle":"%s","headSha":"abc","name":"tests","status":"%s","url":"u"}'
+    older = run % ("failure", "older run", "completed")
+    green = probe(FAKE_GH_RUNS="[" + run % ("success", "a title", "completed") + "," + older + "]")
+    check("green default branch prints one line", "CI_MAIN=green\n" in green and "displayTitle" not in green, green)
+    running = probe(FAKE_GH_RUNS="[" + run % ("", "a title", "in_progress") + "]")
+    check("a running newest run counts as green", "CI_MAIN=green\n" in running, running)
+    red = probe(FAKE_GH_RUNS="[" + run % ("failure", "a title", "completed") + "," + run % ("success", "older", "completed") + "]")
+    check("red default branch prints every run", "CI_MAIN:\n" in red and "CI_MAIN=green" not in red
+          and '"conclusion":"failure"' in red and "older" in red, red)
+    cancelled = probe(FAKE_GH_RUNS="[" + run % ("cancelled", "a title", "completed") + "]")
+    check("a cancelled newest run is not green", "CI_MAIN=green" not in cancelled and "cancelled" in cancelled, cancelled)
+    brace = probe(FAKE_GH_RUNS="[" + run % ("failure", 'says } \\"conclusion\\":\\"success\\"', "completed") + "]")
+    check("a title that mentions success does not turn red green", "CI_MAIN=green" not in brace, brace)
+    check("no runs still prints the empty list", "CI_MAIN:\n  []" in clean, clean)
     failed_fetch = probe(FAKE_FETCH_RC="7")
     check("fetch failure is explicit", "REMOTE=error" in failed_fetch)
     check("stale tracking is not presented as current",
