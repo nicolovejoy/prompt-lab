@@ -126,7 +126,16 @@ case "$cmd" in
     if ! git_h commit -m "handoff: append to $file" --quiet; then
       echo "handoff: nothing committed for $file (entry not written?)" >&2; exit 1
     fi
-    sync_push; exit $?
+    sync_push; rc=$?
+    # The note is durable; a live session in the target repo will not see it
+    # until its next start. Say so here, at the moment of use, so the rule
+    # costs no standing context (2026-12-03). Only when the push landed: a
+    # nudge about a note the other side cannot pull yet is worse than none.
+    if [ "$rc" -eq 0 ]; then
+      headline="$(printf '%s\n' "$text" | grep -m1 '^### ' | sed 's/^### //')"
+      echo "NUDGE: if the target repo has a live session (ListAgents), send it one line with SendMessage: \"New handoff note: ${headline:-see $file}\". Never the body. Do not reply to a nudge that asks nothing."
+    fi
+    exit $rc
     ;;
   sync)
     acquire_lock; lrc=$?

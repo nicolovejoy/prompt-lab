@@ -148,12 +148,26 @@ HANDOFF_BIN="${HANDOFF_BIN:-$HOME/.claude/bin/handoff.sh}"
 # ~48K tokens across 14 channels at every session start — 99% of the hook's
 # output — because entries are appended far more often than they are archived.
 # Inject the dated `### ` headlines newer than HANDOFF_HEADLINE_DAYS plus a
-# count; the body is one `cat` away when a headline matters.
+# count; the body is one command away when a headline matters.
 HANDOFF_HEADLINE_DAYS="${HANDOFF_HEADLINE_DAYS:-30}"
 # Non-numeric input makes both `date -v-Nd` and `date -d "N days ago"` fail,
 # collapsing HANDOFF_CUTOFF to empty and admitting every entry ever written —
 # fall back to the 30d default instead.
 case "$HANDOFF_HEADLINE_DAYS" in ''|*[!0-9]*) HANDOFF_HEADLINE_DAYS=30 ;; esac
+# Cap (2026-12-03). Headline-only was still one line per active entry in every
+# channel: about 60 lines in ibuild4you, most of them this repo's own outgoing
+# notes or ones ending "nothing needed". Print only the fresh INCOMING
+# headlines, newest HANDOFF_HEADLINE_MAX of them. The header carries every
+# count, so what is not printed is still counted: a hidden entry shows up as
+# a number, never as nothing.
+# The filter drops only what it is sure of. A headline is dropped when its
+# sender is exactly this project (`### <date> <project> → …`), or when it ends
+# in "nothing needed" or "no reply needed". Everything else is kept: no arrow,
+# an odd sender, and any recipient form (`garm/prompt-lab`, `all`), because a
+# channel is a pairing and whatever this repo did not send was sent to it.
+# "received" is not a drop word: "token not received" is an ask.
+HANDOFF_HEADLINE_MAX="${HANDOFF_HEADLINE_MAX:-3}"
+case "$HANDOFF_HEADLINE_MAX" in ''|*[!0-9]*) HANDOFF_HEADLINE_MAX=3 ;; esac
 if [ -d "$HANDOFF_DIR/.git" ]; then
   # Pull BEFORE scanning. Gating the pull on having already matched a file is a
   # chicken-and-egg: a channel created by the other side does not exist in this
@@ -178,6 +192,7 @@ if [ -d "$HANDOFF_DIR/.git" ]; then
   if [ -n "$MATCHED" ]; then
     HANDOFF_CUTOFF="$(date -v-"${HANDOFF_HEADLINE_DAYS}"d '+%Y-%m-%d' 2>/dev/null \
       || date -d "${HANDOFF_HEADLINE_DAYS} days ago" '+%Y-%m-%d')"
+    HANDOFF_ASKS=""; HANDOFF_QUIET=""
     for f in $MATCHED; do
       # Only `### ` lines inside `## Active`; date is the first token after `### `.
       HEADLINES="$(awk '/^## Active/{a=1;next} /^## /{a=0} a && /^### /' "$f")"
@@ -188,12 +203,42 @@ if [ -d "$HANDOFF_DIR/.git" ]; then
       # and may be silently included or excluded rather than erroring.
       FRESH="$(printf '%s\n' "$HEADLINES" | awk -v c="$HANDOFF_CUTOFF" 'substr($0,5,10) >= c')"
       FRESH_N="$(printf '%s' "$FRESH" | grep -c '^### ' || true)"
-      CTX+="
-Cross-repo handoff — $(basename "$f"): $TOTAL active entries, $FRESH_N newer than ${HANDOFF_HEADLINE_DAYS}d (bodies: cat ~/src/.handoff/$(basename "$f"); reply via 'handoff.sh append'):
+      ASKS="$(printf '%s\n' "$FRESH" | awk -v p="$PROJECT" '
+        !/^### / { next }
+        tolower($0) ~ /(nothing needed|no reply needed)[.!]?[ \t]*$/ { next }
+        {
+          n = split($0, side, "→")
+          if (n >= 2) {
+            m = split(side[1], w, /[ \t]+/)
+            # w[1] is "###", w[2] the date, the rest the sender.
+            if (m == 3 && w[3] == p) next
+            if (m == 4 && w[3] == p && w[4] == "") next
+          }
+          print
+        }')"
+      ASKS_N="$(printf '%s' "$ASKS" | grep -c '^### ' || true)"
+      # Newest first by the date in the headline, whatever order the file is in.
+      SHOWN="$(printf '%s\n' "$ASKS" | grep '^### ' | sort -r -s -k2,2 | head -n "$HANDOFF_HEADLINE_MAX")"
+      # One short line per channel with an ask; channels with none share one
+      # line below. The header used to repeat the how-to-read text per channel,
+      # which cost more than the headlines it introduced.
+      if [ -n "$SHOWN" ]; then
+        HANDOFF_ASKS+="$(basename "$f"): $TOTAL active entries, $FRESH_N newer than ${HANDOFF_HEADLINE_DAYS}d, $ASKS_N incoming
+$SHOWN
 "
-      [ -n "$FRESH" ] && CTX+="$FRESH
-"
+      else
+        HANDOFF_QUIET+="${HANDOFF_QUIET:+, }$(basename "$f" .md) ($TOTAL active, $FRESH_N newer than ${HANDOFF_HEADLINE_DAYS}d)"
+      fi
     done
+    if [ -n "$HANDOFF_ASKS$HANDOFF_QUIET" ]; then
+      CTX+="
+Cross-repo handoff (incoming headlines newer than ${HANDOFF_HEADLINE_DAYS}d, newest $HANDOFF_HEADLINE_MAX per channel; not shown: this repo's own notes and ones ending 'nothing needed' or 'no reply needed'):
+$HANDOFF_ASKS"
+      [ -n "$HANDOFF_QUIET" ] && CTX+="No incoming headline newer than ${HANDOFF_HEADLINE_DAYS}d to show (older active entries are counted, not read) in: $HANDOFF_QUIET
+"
+      CTX+="Read a channel's Active section only when acting on it: awk '/^## Active/{a=1} /^## Archived/{a=0} a' ~/src/.handoff/<channel>.md; reply via 'handoff.sh append'.
+"
+    fi
   fi
 fi
 
