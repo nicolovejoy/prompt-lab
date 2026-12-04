@@ -159,13 +159,14 @@ else
     echo "CI_PROBE=error"; printf '%s\n' "$ci_out" | head -3 | sed 's/^/  /'
   else
     # A green default branch prints one line, not five runs of JSON (about
-    # 1.4 KB of every readup, 2026-12-03). Green = the newest run succeeded or
-    # is still running. gh emits fields in alphabetical order, so the newest
-    # run's conclusion sits before any free text; anything this cannot read
-    # as green falls through to the full block.
+    # 1.4 KB of every readup, 2026-12-03). Green = the newest run succeeded.
+    # A newest run that is still running is NOT green: the run behind it may
+    # be red, and only the full block shows that. gh emits fields in
+    # alphabetical order, so the newest run's conclusion sits before any free
+    # text; anything this cannot read as green falls through to the full block.
     ci_first="${ci_out%%\}*}"
     case "$ci_first" in
-      *'"conclusion":"success"'*|*'"status":"in_progress"'*|*'"status":"queued"'*) ci_green=1 ;;
+      *'"conclusion":"success"'*) ci_green=1 ;;
       *) ci_green=0 ;;
     esac
     echo "CI_PROBE=ok"

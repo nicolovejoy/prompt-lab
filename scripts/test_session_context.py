@@ -173,7 +173,7 @@ with tempfile.TemporaryDirectory() as td:
     check("handoff: archived headline NOT listed", "ARCHIVED_HEADLINE" not in out)
     check("handoff: no body text leaks", "BODY_LINE_MUST_NOT_APPEAR" not in out and "second body line" not in out)
     check("handoff: counts in header",
-          f"peer-{project}.md: 3 active entries, 2 newer than 30d, 1 ask something of {project}" in out)
+          f"peer-{project}.md: 3 active entries, 2 newer than 30d, 1 incoming" in out)
     check("handoff: says how to read a channel, once",
           out.count("~/src/.handoff/<channel>.md") == 1 and "## Active" in out)
 
@@ -199,8 +199,9 @@ with tempfile.TemporaryDirectory() as td:
     out3 = subprocess.run(
         [CTX_SH], cwd=CHECKOUT, capture_output=True, text=True, env=env3
     ).stdout
-    check("handoff: M==0 channel is still counted",
-          f"No open asks of {project} in: peer-{project} (3 active, 0 newer than 1d)" in out3)
+    check("handoff: M==0 channel is still counted, and not called empty",
+          f"in: peer-{project} (3 active, 0 newer than 1d)" in out3
+          and "older active entries are counted, not read" in out3 and "No open asks" not in out3)
     check(
         "handoff: M==0 no headlines listed",
         "FRESH_HEADLINE_ONE" not in out3 and "FRESH_HEADLINE_TWO" not in out3 and "STALE_HEADLINE" not in out3,
@@ -226,11 +227,13 @@ with tempfile.TemporaryDirectory() as td:
         f"### {day(5)} peer → {project}: ASK_MIDDLE\n\n"
         f"### {day(7)} peer → {project}: ASK_THIRD\n\n"
         f"### {day(1)} peer → {project}: DONE_ONE, nothing needed\n\n"
-        f"### {day(1)} peer → {project}: DONE_TWO received.\n\n"
+        f"### {day(1)} peer → {project}: token not RECEIVED_IS_AN_ASK received\n\n"
         f"### {day(1)} peer → {project}: DONE_THREE; no reply needed\n\n"
         f"### {day(1)} {project} → peer: OUTGOING\n\n"
         f"### {day(1)} peer → other, {project}: ASK_TWO_TARGETS\n\n"
-        f"### {day(1)} peer → {project}-archive: OTHER_REPO\n\n"
+        f"### {day(1)} peer → garm/{project}: SLASH_RECIPIENT\n\n"
+        f"### {day(1)} peer → all: ALL_RECIPIENT\n\n"
+        f"### {day(1)} {project} (laptop) → peer: ODD_SENDER\n\n"
         "## Archived\n"
     )
     (hd / f"quiet-{project}.md").write_text(
@@ -251,25 +254,30 @@ with tempfile.TemporaryDirectory() as td:
     )
     env = hermetic_env(HANDOFF_DIR=str(hd), HANDOFF_BIN="/nonexistent/handoff.sh")
     out = subprocess.run([CTX_SH], cwd=CHECKOUT, capture_output=True, text=True, env=env).stdout
-    check("cap: the newest three asks are listed, newest first",
-          "ASK_TWO_TARGETS" in out and "ASK_NEWEST" in out and "ASK_MIDDLE" in out
-          and out.index("ASK_TWO_TARGETS") < out.index("ASK_NEWEST") < out.index("ASK_MIDDLE"), out)
-    check("cap: older asks are not listed", "ASK_THIRD" not in out and "ASK_OLDEST" not in out)
-    check("cap: answered headlines are not listed",
-          "DONE_ONE" not in out and "DONE_TWO" not in out and "DONE_THREE" not in out)
-    check("cap: outgoing and other-repo headlines are not listed",
-          "OUTGOING" not in out and "OTHER_REPO" not in out)
+    wide = subprocess.run([CTX_SH], cwd=CHECKOUT, capture_output=True, text=True,
+                          env=dict(env, HANDOFF_HEADLINE_MAX="20")).stdout
+    for kept in ("ASK_OLDEST", "ASK_NEWEST", "ASK_MIDDLE", "ASK_THIRD", "ASK_TWO_TARGETS",
+                 "RECEIVED_IS_AN_ASK", "SLASH_RECIPIENT", "ALL_RECIPIENT", "ODD_SENDER"):
+        check(f"cap: {kept} is kept", kept in wide, wide)
+    check("cap: only sure drops are dropped",
+          "DONE_ONE" not in wide and "DONE_THREE" not in wide and "OUTGOING" not in wide)
+    check("cap: at most three per channel by default",
+          sum(1 for line in out.splitlines() if line.startswith("### ") and "peer →" in line or "(laptop)" in line) == 3, out)
+    check("cap: newest first, oldest left out",
+          "ASK_OLDEST" not in out and "ASK_THIRD" not in out and "ASK_MIDDLE" not in out)
     check("cap: unlisted entries are still counted",
-          f"peer-{project}.md: 10 active entries, 10 newer than 30d, 5 ask something of {project}" in out, out)
-    check("cap: a channel with no ask is named with its count",
+          f"peer-{project}.md: 12 active entries, 12 newer than 30d, 9 incoming" in out, out)
+    check("cap: a channel with nothing incoming is named with its count",
           f"quiet-{project} (1 active, 1 newer than 30d)" in out, out)
     check("cap: a headline with no arrow is shown, not dropped", "NO_ARROW_HEADLINE" in out)
-    out_max = subprocess.run([CTX_SH], cwd=CHECKOUT, capture_output=True, text=True,
-                             env=dict(env, HANDOFF_HEADLINE_MAX="1")).stdout
-    check("cap: HANDOFF_HEADLINE_MAX narrows it", "ASK_TWO_TARGETS" in out_max and "ASK_NEWEST" not in out_max)
-    out_bad = subprocess.run([CTX_SH], cwd=CHECKOUT, capture_output=True, text=True,
-                             env=dict(env, HANDOFF_HEADLINE_MAX="x")).stdout
-    check("cap: non-numeric HANDOFF_HEADLINE_MAX falls back to 3", "ASK_MIDDLE" in out_bad and "ASK_THIRD" not in out_bad)
+    one = subprocess.run([CTX_SH], cwd=CHECKOUT, capture_output=True, text=True,
+                         env=dict(env, HANDOFF_HEADLINE_MAX="1")).stdout
+    check("cap: HANDOFF_HEADLINE_MAX narrows it",
+          sum(1 for line in one.splitlines() if line.startswith("### ") and "NO_ARROW" not in line) == 1, one)
+    bad = subprocess.run([CTX_SH], cwd=CHECKOUT, capture_output=True, text=True,
+                         env=dict(env, HANDOFF_HEADLINE_MAX="x")).stdout
+    check("cap: non-numeric HANDOFF_HEADLINE_MAX falls back to 3",
+          sum(1 for line in bad.splitlines() if line.startswith("### ") and "NO_ARROW" not in line) == 3, bad)
 
 # 6. A Fossil checkout under ~/src gets start context too. It used to get none:
 #    "not a git repo" was read as "not a project" (ear-worm, 2026-11-20). Runs

@@ -156,13 +156,16 @@ HANDOFF_HEADLINE_DAYS="${HANDOFF_HEADLINE_DAYS:-30}"
 case "$HANDOFF_HEADLINE_DAYS" in ''|*[!0-9]*) HANDOFF_HEADLINE_DAYS=30 ;; esac
 # Cap (2026-12-03). Headline-only was still one line per active entry in every
 # channel: about 60 lines in ibuild4you, most of them this repo's own outgoing
-# notes or ones ending "nothing needed". Print only the fresh headlines that
-# still ask something of THIS repo, newest HANDOFF_HEADLINE_MAX of them. The
-# header carries every count, so what is not printed is still counted: a
-# hidden entry shows up as a number, never as nothing.
-# A headline is kept when it is addressed here (`→ … <project> …:`) or has no
-# arrow at all (direction unknown, so show it), and does not end in
-# "nothing needed", "no reply needed" or "received".
+# notes or ones ending "nothing needed". Print only the fresh INCOMING
+# headlines, newest HANDOFF_HEADLINE_MAX of them. The header carries every
+# count, so what is not printed is still counted: a hidden entry shows up as
+# a number, never as nothing.
+# The filter drops only what it is sure of. A headline is dropped when its
+# sender is exactly this project (`### <date> <project> → …`), or when it ends
+# in "nothing needed" or "no reply needed". Everything else is kept: no arrow,
+# an odd sender, and any recipient form (`garm/prompt-lab`, `all`), because a
+# channel is a pairing and whatever this repo did not send was sent to it.
+# "received" is not a drop word: "token not received" is an ask.
 HANDOFF_HEADLINE_MAX="${HANDOFF_HEADLINE_MAX:-3}"
 case "$HANDOFF_HEADLINE_MAX" in ''|*[!0-9]*) HANDOFF_HEADLINE_MAX=3 ;; esac
 if [ -d "$HANDOFF_DIR/.git" ]; then
@@ -202,13 +205,16 @@ if [ -d "$HANDOFF_DIR/.git" ]; then
       FRESH_N="$(printf '%s' "$FRESH" | grep -c '^### ' || true)"
       ASKS="$(printf '%s\n' "$FRESH" | awk -v p="$PROJECT" '
         !/^### / { next }
-        tolower($0) ~ /(nothing needed|no reply needed|received)[.!]?[ \t]*$/ { next }
+        tolower($0) ~ /(nothing needed|no reply needed)[.!]?[ \t]*$/ { next }
         {
           n = split($0, side, "→")
-          if (n < 2) { print; next }
-          to = side[2]; c = index(to, ":"); if (c) to = substr(to, 1, c - 1)
-          m = split(to, w, /[ ,]+/)
-          for (k = 1; k <= m; k++) if (w[k] == p) { print; next }
+          if (n >= 2) {
+            m = split(side[1], w, /[ \t]+/)
+            # w[1] is "###", w[2] the date, the rest the sender.
+            if (m == 3 && w[3] == p) next
+            if (m == 4 && w[3] == p && w[4] == "") next
+          }
+          print
         }')"
       ASKS_N="$(printf '%s' "$ASKS" | grep -c '^### ' || true)"
       # Newest first by the date in the headline, whatever order the file is in.
@@ -217,7 +223,7 @@ if [ -d "$HANDOFF_DIR/.git" ]; then
       # line below. The header used to repeat the how-to-read text per channel,
       # which cost more than the headlines it introduced.
       if [ -n "$SHOWN" ]; then
-        HANDOFF_ASKS+="$(basename "$f"): $TOTAL active entries, $FRESH_N newer than ${HANDOFF_HEADLINE_DAYS}d, $ASKS_N ask something of $PROJECT
+        HANDOFF_ASKS+="$(basename "$f"): $TOTAL active entries, $FRESH_N newer than ${HANDOFF_HEADLINE_DAYS}d, $ASKS_N incoming
 $SHOWN
 "
       else
@@ -226,9 +232,9 @@ $SHOWN
     done
     if [ -n "$HANDOFF_ASKS$HANDOFF_QUIET" ]; then
       CTX+="
-Cross-repo handoff (headlines that ask something of $PROJECT, newest $HANDOFF_HEADLINE_MAX per channel):
+Cross-repo handoff (incoming headlines newer than ${HANDOFF_HEADLINE_DAYS}d, newest $HANDOFF_HEADLINE_MAX per channel; not shown: this repo's own notes and ones ending 'nothing needed' or 'no reply needed'):
 $HANDOFF_ASKS"
-      [ -n "$HANDOFF_QUIET" ] && CTX+="No open asks of $PROJECT in: $HANDOFF_QUIET
+      [ -n "$HANDOFF_QUIET" ] && CTX+="No incoming headline newer than ${HANDOFF_HEADLINE_DAYS}d to show (older active entries are counted, not read) in: $HANDOFF_QUIET
 "
       CTX+="Read a channel's Active section only when acting on it: awk '/^## Active/{a=1} /^## Archived/{a=0} a' ~/src/.handoff/<channel>.md; reply via 'handoff.sh append'.
 "

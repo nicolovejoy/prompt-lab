@@ -99,7 +99,8 @@ exit "${FAKE_AUDIT_RC:-0}"
     green = probe(FAKE_GH_RUNS="[" + run % ("success", "a title", "completed") + "," + older + "]")
     check("green default branch prints one line", "CI_MAIN=green\n" in green and "displayTitle" not in green, green)
     running = probe(FAKE_GH_RUNS="[" + run % ("", "a title", "in_progress") + "]")
-    check("a running newest run counts as green", "CI_MAIN=green\n" in running, running)
+    check("a running newest run is not green, so the runs behind it show",
+          "CI_MAIN=green" not in running and "in_progress" in running, running)
     red = probe(FAKE_GH_RUNS="[" + run % ("failure", "a title", "completed") + "," + run % ("success", "older", "completed") + "]")
     check("red default branch prints every run", "CI_MAIN:\n" in red and "CI_MAIN=green" not in red
           and '"conclusion":"failure"' in red and "older" in red, red)
