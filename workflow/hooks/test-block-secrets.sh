@@ -288,6 +288,109 @@ echo "# must BLOCK: a here-string is not a heredoc"
 run block 'grep -q x <<<y
 cat .env'
 
+echo "# must BLOCK: a heredoc fed to a shell or an interpreter is a script, not file contents"
+run block 'bash <<'"'"'EOF'"'"'
+cat .env
+EOF'
+run block 'bash <<EOF
+cat .e*
+EOF'
+run block 'sh -s <<EOF
+op read op://v/i/f
+EOF'
+run block 'python3 - <<'"'"'EOF'"'"'
+print(open(".env").read())
+EOF'
+run block 'node <<'"'"'EOF'"'"'
+console.log(require("fs").readFileSync(".env", "utf8"))
+EOF'
+run block 'ssh mini <<'"'"'EOF'"'"'
+cat .env.local
+EOF'
+run block 'cat <<'"'"'EOF'"'"' | bash
+cat .env
+EOF'
+run block 'bash -c "$(cat <<'"'"'EOF'"'"'
+cat .env
+EOF
+)"'
+run block 'xargs cat <<'"'"'EOF'"'"'
+.env
+EOF'
+run block 'sqlite3 :memory: <<'"'"'EOF'"'"'
+.shell cat .env
+EOF'
+
+run block 'python3 - <<'"'"'EOF'"'"'
+import os
+print(open(os.path.expanduser("~/secrets/x.json")).read())
+EOF'
+run block 'python3 - <<'"'"'EOF'"'"'
+import os
+os.system("op read op://v/i/f")
+EOF'
+
+echo "# must ALLOW: a script in another language is not expanded as wildcards"
+run allow 'python3 - <<'"'"'EOF'"'"'
+import re  # a comment, so the quoted-pattern exception is off
+print(re.sub(r"(.*?)x", "y", open("README.md").read()))
+EOF'
+run allow 'cd docs && python3 - <<'"'"'EOF'"'"'
+p = "notes.md"; s = open(p).read()
+open(p, "w").write(s.replace("**old** .* text", "**new** text"))
+EOF'
+
+run allow 'node <<'"'"'EOF'"'"'
+const e = { key: "Enter" }; if (e.key === "Enter") console.log("credentials ok");
+EOF'
+
+echo "# ALLOWED by design: a wildcard only the script itself expands"
+run allow 'python3 - <<'"'"'EOF'"'"'
+import glob
+print(glob.glob(".e*"))
+EOF'
+
+echo "# must BLOCK: the rest of the line after a heredoc tag is still a command"
+run block 'cat <<'"'"'EOF'"'"' > /dev/null; cat .env
+a note
+EOF'
+
+echo "# must ALLOW: a heredoc script that reads no secret, and a script file written by heredoc"
+run allow 'python3 - <<'"'"'EOF'"'"'
+import json
+print(json.dumps({"a": 1}))
+EOF'
+run allow 'bash <<'"'"'EOF'"'"'
+ls -la && git status
+EOF'
+run allow 'cat > notes.sh <<'"'"'EOF'"'"'
+# never cat .env here
+EOF'
+
+echo "# must BLOCK: readers that were missing from the list"
+run block 'diff .env /dev/null'
+run block 'git diff --no-index /dev/null .env'
+run block 'dd if=.env'
+run block 'dd if=.env.local 2>/dev/null'
+run block 'tac .env'
+run block 'nl .env'
+run block 'paste .env'
+run block 'jq -R . .env'
+run block 'cp .env /dev/stdout'
+run block 'cp .env.local /dev/tty'
+run block 'cp .env /dev/fd/1'
+
+echo "# must ALLOW: the new readers on ordinary files"
+run allow 'git diff --stat'
+run allow 'git diff main -- workflow/hooks/block-secrets.sh | head -20'
+run allow 'jq . package.json'
+run allow 'dd if=/dev/zero of=x.bin bs=1 count=1'
+run allow 'echo done > /dev/stderr'
+run allow 'op inject -i .env.tpl -o .env 2>/dev/stderr'
+run allow "jq '.env' settings.json"
+run allow "jq -r '.env.FOO' vercel.json"
+run allow 'cp .env.example .env.local && echo copied > /dev/null'
+
 # A match on an early line, then a long tail: grep -q exits at the first line
 # and the writer is killed mid-write. Under pipefail, `echo "$CMD" | grep -q`
 # then reads as "no match" and the block is silently skipped. Each case below

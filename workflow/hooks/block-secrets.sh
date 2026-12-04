@@ -18,9 +18,12 @@
 # Quotes: the hook does not parse the shell. A reader verb, an op command or the
 # name of a secret file counts wherever it is written, inside quotes or not, so
 # a quoted commit message or note that mentions one is blocked. Pass such text
-# by heredoc (heredoc bodies are not scanned) or from a file. Every word is also
-# expanded as a wildcard, quoted or not, with one exception: a bare .* inside
-# a quoted search pattern, which is not a file list (see mark_quoted_stars).
+# by heredoc or from a file. A heredoc body is not scanned, unless the line
+# that opens it names a shell or an interpreter (bash <<EOF, python3 - <<EOF,
+# cat <<EOF | sh): that body is a script and is checked (see strip_heredocs).
+# Every word is also expanded as a wildcard, quoted or not, with one
+# exception: a bare .* inside a quoted search pattern, which is not a file
+# list (see mark_quoted_stars).
 #
 # Matching: every `grep -q` reads its text from a here-string (`<<<"$CMD"`),
 # never from `echo "$CMD" | grep -q`. Under pipefail, grep -q exiting at an
@@ -72,6 +75,11 @@ name_is_secret() {
     .env|.env.*|synthesizer.env) return 0 ;;
   esac
 
+  # Key and credential names count on a command line only. In a script in
+  # another language e.key and opts.key are property reads and "credentials"
+  # is a word; counting them blocked 19 more of the measured commands.
+  [ -n "${ENV_NAMES_ONLY:-}" ] && return 1
+
   # Block key/credential files
   case "$b" in
     *.pem|*.key) return 0 ;;
@@ -109,13 +117,29 @@ is_in_secrets_dir() {
 # Remove heredoc bodies (<<TAG ... TAG, <<'TAG', <<"TAG", <<-TAG) from a command
 # string so that FILE CONTENTS being written are not mistaken for file paths
 # being read. Only the shell syntax outside the heredoc is matched afterwards.
+# The rest of the line after the tag stays (`cat <<EOF | bash`, `cat <<EOF; cat x`).
+#
+# A body is a script, not text being written, when the line that opens it
+# names something that runs it. The test is the whole line, not the one command
+# the heredoc feeds: bash -c "$(cat <<EOF" must count.
+#   - HEREDOC_SHELL on that line: the body is shell and stays in the output,
+#     checked like the rest of the command.
+#   - HEREDOC_SCRIPT only: the body is another language. `strip_heredocs scripts`
+#     prints those bodies and nothing else; they are checked for an env file
+#     named as written, the secrets directories and op commands. No word in
+#     them is expanded as a wildcard: measured on 28,531 past commands,
+#     expansion blocked 114 more edit scripts, most for a regex such as (.*?).
+#     Of the op checks, only op read, op item get/delete and --reveal look here.
 strip_heredocs() {
-  awk '
-    BEGIN { skip = 0; tag = "" }
+  awk -v mode="${1:-cmd}" \
+      -v shell="(^|[^A-Za-z0-9_.-])$HEREDOC_SHELL([^A-Za-z0-9_.-]|$)" \
+      -v script="(^|[^A-Za-z0-9_.-])$HEREDOC_SCRIPT([^A-Za-z0-9_.-]|$)" '
+    BEGIN { skip = 0; keep = ""; tag = "" }
     {
       if (skip) {
         line = $0; sub(/^[ \t]+/, "", line)
-        if (line == tag) { skip = 0; tag = "" }
+        if (line == tag) { skip = 0; tag = ""; next }
+        if (keep == mode) print
         next
       }
       line = $0; gsub(/<<</, "###", line)     # a here-string is not a heredoc
@@ -123,16 +147,18 @@ strip_heredocs() {
         t = substr($0, RSTART, RLENGTH)
         sub(/^<<-?[ \t]*/, "", t); gsub(/['"'"'"]/, "", t)
         tag = t; skip = 1
-        print substr($0, 1, RSTART - 1)
+        rest = substr($0, 1, RSTART - 1) " " substr($0, RSTART + RLENGTH)
+        keep = (rest ~ shell) ? "cmd" : ((rest ~ script) ? "scripts" : "")
+        if (mode == "cmd") print rest
         next
       }
-      print
+      if (mode == "cmd") print
     }
   '
 }
 
 # The reader verbs: commands whose output can carry a file's contents.
-VERBS='cat|head|tail|less|more|bat|sed|awk|grep|rg|ag|source|xxd|strings|base64|od|hexdump|cut|tr|sort|uniq|wc|python3?|node|ruby|perl'
+VERBS='cat|tac|nl|head|tail|less|more|bat|sed|awk|grep|rg|ag|source|xxd|strings|base64|od|hexdump|dd|cut|paste|tr|sort|uniq|wc|diff|python3?|node|ruby|perl'
 
 # Mark every * inside a quoted string that reads as a search pattern (as the
 # byte \001). Reads the command on stdin. A quoted string is NOT a pattern, and
@@ -145,6 +171,12 @@ VERBS='cat|head|tail|less|more|bat|sed|awk|grep|rg|ag|source|xxd|strings|base64|
 # a $( ${ or backtick inside double quotes, quotes that do not balance.
 # Giving up costs nothing but the exception in words_to_expand.
 RUNNER='(sh|bash|zsh|dash|ksh|csh|tcsh|fish|eval|ssh|mosh|su|watch|osascript|tmux|screen|parallel|docker|kubectl|[$][{]?SHELL[}]?)'
+# What runs a heredoc body it is fed (see strip_heredocs). As shell: the
+# runners above, and xargs, whose body is a list of file names. As a script in
+# another language: the interpreters and the database shells that can shell out.
+HEREDOC_SHELL="($RUNNER|source|sudo|xargs)"
+HEREDOC_SCRIPT='(python[0-9.]*|node|deno|bun|ruby|perl|php|psql|sqlite3|mysql)'
+
 mark_quoted_stars() {
   LC_ALL=C awk -v sq="'" -v dq='"' -v verb="(^|[^A-Za-z0-9_])($VERBS)[ \t\n]" \
       -v runner="(^|[^A-Za-z0-9_.-])$RUNNER[ \t\n]" '
@@ -189,6 +221,8 @@ word_names_secret() {
     *.env*|*.pem|*.key|credentials*|*/credentials*) ;;
     *) return 1 ;;
   esac
+  # dd names its input as if=FILE
+  case "$tok" in if=*) tok="${tok#if=}" ;; esac
   tok="${tok%%=*}"
   [ -z "$tok" ] && return 1
   # --env-file=.env.tpl and friends are classified by the flag loop below
@@ -217,7 +251,9 @@ pattern_selects_secret() {
   [ -z "${pat//[*?\/]/}" ] && return 1
   # Bare names for -name and --include, paths for -path and pathspecs: a
   # pattern like */node_modules/* matches neither.
-  for n in .env .env.local x.pem x.key credentials; do
+  local names=".env .env.local x.pem x.key credentials"
+  [ -n "${ENV_NAMES_ONLY:-}" ] && names=".env .env.local"
+  for n in $names; do
     # shellcheck disable=SC2254
     case "$n" in $pat) return 0 ;; esac
     # shellcheck disable=SC2254
@@ -228,7 +264,8 @@ pattern_selects_secret() {
   return 1
 }
 
-# Does the command name a secret file?
+# Does the command name a secret file? With a second argument of "literal",
+# only names as written count and no word is expanded as a wildcard.
 cmd_mentions_secret_file() {
   local cmd="$1" tok prev="" found=1
   # Names as written, quoted or not. Read twice: with quote marks turned into
@@ -250,6 +287,7 @@ cmd_mentions_secret_file() {
   fi
   set +f
   [ "$found" -eq 0 ] && return 0
+  [ "${2:-}" = literal ] && return 1
   # Every word again, expanded as a wildcard: `cat .e*` names .env. The hook
   # runs in the session's directory, so this matches what the shell would do.
   # shellcheck disable=SC2046
@@ -262,7 +300,7 @@ cmd_mentions_secret_file() {
 block() {
   echo "BLOCKED: $1 — ask the user to handle this file directly." >&2
   if [ "$TOOL" = "Bash" ]; then
-    echo "If the match is only words inside a quoted message or note, pass that text by heredoc or from a file; the hook does not read heredoc bodies." >&2
+    echo "If the match is only words inside a quoted message or note, pass that text by heredoc or from a file; the hook does not read a heredoc body unless the line that opens it names a shell or an interpreter." >&2
   fi
   exit 2
 }
@@ -306,8 +344,13 @@ case "$TOOL" in
 
   Bash)
     RAW="$(echo "$INPUT" | jq -r '.tool_input.command // empty')"
-    # Match on the shell syntax only; heredoc bodies are file contents, not paths.
-    CMD="$(printf '%s\n' "$RAW" | strip_heredocs)"
+    # Match on the shell syntax only: a heredoc body is file contents, not
+    # paths, unless a shell runs it (then it stays in CMD; see strip_heredocs).
+    CMD="$(printf '%s\n' "$RAW" | strip_heredocs cmd)"
+    # Heredoc bodies fed to an interpreter: scripts in another language.
+    SCRIPTS="$(printf '%s\n' "$RAW" | strip_heredocs scripts)"
+    # Where an op command may be written: the shell syntax or such a script.
+    OPTEXT="$CMD"$'\n'"$SCRIPTS"
 
     # --- secret files on the command line ---
     # A reader verb anywhere + a secret-classified file token anywhere = block.
@@ -318,6 +361,15 @@ case "$TOOL" in
     READER='((^|[|;&(!\\/"`'"'"']|\s)('"$VERBS"')|(^|[|;&("`'"'"']|\s)\.)\s'
     if grep -qE "$READER" <<<"$CMD" 2>/dev/null && cmd_mentions_secret_file "$CMD"; then
       block "Shell command reads a secret file"
+    fi
+    # A script fed to an interpreter needs no reader verb: it is one.
+    if [ -n "$SCRIPTS" ] && ENV_NAMES_ONLY=1 cmd_mentions_secret_file "$SCRIPTS" literal; then
+      block "Script fed to an interpreter names a secret file"
+    fi
+    # A copier pointed at the terminal is a reader: cp .env /dev/stdout
+    if grep -qE '(^|[|;&(]|\s)(cp|mv|install|ln|rsync|scp)\s' <<<"$CMD" 2>/dev/null \
+        && grep -qE '/dev/(stdout|stderr|tty|fd/[0-9])' <<<"$CMD" 2>/dev/null && cmd_mentions_secret_file "$CMD"; then
+      block "Shell command copies a secret file to the terminal"
     fi
     # Redirect-in from a secret file: < .env, < .env.local, <.env
     # A quoted <.*> is a pattern, not a redirect. Stops at ) for $(<file).
@@ -330,16 +382,19 @@ case "$TOOL" in
     if grep -qE "$READER"'.*(~|\$HOME|\$\{HOME\}|/Users/[^/]+)/\.?secrets' <<<"$CMD" 2>/dev/null; then
       block "Shell command reads file in secrets dir — ask the user to handle it directly"
     fi
+    if grep -qE '(~|\$HOME|\$\{HOME\}|/Users/[^/]+)/\.?secrets/' <<<"$SCRIPTS" 2>/dev/null; then
+      block "Script fed to an interpreter names a file in secrets dir — ask the user to handle it directly"
+    fi
 
     # --- 1Password CLI ---
     # Still blocked, always: anything whose purpose is to PRINT a secret value.
-    if grep -qE '\bop\s+read\b' <<<"$CMD" 2>/dev/null; then
+    if grep -qE '\bop\s+read\b' <<<"$OPTEXT" 2>/dev/null; then
       block "op read prints a secret value — suggest the user run it manually"
     fi
-    if grep -qE '\bop\s+item\s+(get|delete)\b' <<<"$CMD" 2>/dev/null; then
+    if grep -qE '\bop\s+item\s+(get|delete)\b' <<<"$OPTEXT" 2>/dev/null; then
       block "op item get/delete — suggest the user run it manually"
     fi
-    if grep -qE '\bop\b.*--reveal' <<<"$CMD" 2>/dev/null; then
+    if grep -qE '\bop\b.*--reveal' <<<"$OPTEXT" 2>/dev/null; then
       block "op --reveal prints secret values"
     fi
     if grep -qE '\bop\s+item\s+(create|edit)\b.*--format' <<<"$CMD" 2>/dev/null; then
