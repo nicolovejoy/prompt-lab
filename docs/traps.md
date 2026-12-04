@@ -56,7 +56,9 @@ Moved out of `CLAUDE.md` 2026-12-03 to cut what every session loads.
   one-shot `messages.create`.** A non-streaming call is silent until the whole output exists
   and hit the 300s read timeout on post-wake mornings; streaming pings every ~30s.
 - **A full `sync_to_turso.py` runs past 120s** — for one upsert-only row write straight to
-  Turso, and never let a sync leg touch `project_metadata`, which is cloud-direct.
+  Turso, and never let a sync leg touch `project_metadata`, which is cloud-direct. An
+  unknown flag such as `--help` is ignored and does a real sync; `--dry-run` is the probe
+  (2026-12-03).
 - **Test UptimeRobot alerting on a throwaway monitor, never by flipping a real one to a
   failing URL** — that writes a fake outage into a permanent ratio, and the archive is never
   backfilled. Pick a target that returns a real 404 (`garm.prompt-labs.org` does):

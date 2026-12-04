@@ -182,9 +182,9 @@ The full list is `docs/traps.md`. These bite on ordinary work:
   `for f in workflow/bin/*.sh; do diff -q "$f" ~/.claude/bin/$(basename "$f"); done`.
 - **Deploy only from `web/`; a root deploy is refused on purpose.** A root deploy once
   served private files for seven minutes. Don't "fix" it by setting Root Directory to `web`.
-- **A full `sync_to_turso.py` runs past 120s** (it has no `--help`: any run is a real
-  sync). For one upsert-only row write straight to Turso, and never let a sync leg touch
-  `project_metadata`, which is cloud-direct.
+- **A full `sync_to_turso.py` runs past 120s** — for one upsert-only row write straight to
+  Turso, and never let a sync leg touch `project_metadata`, which is cloud-direct. An
+  unknown flag such as `--help` is ignored and does a real sync; `--dry-run` is the probe.
 - **`call_claude` streams the request and reassembles it; never switch it back to a
   one-shot `messages.create`.**
 - **CI ruff is pinned to `0.15.22` — don't unpin.** Local-passing + CI-failing on docs =
@@ -192,15 +192,23 @@ The full list is `docs/traps.md`. These bite on ordinary work:
 - **`deploy` has `needs: test`**, so a starved or failing test run shows as *skipped*, not
   failed, and no prod deploy goes out silently.
 
-**Read `docs/traps.md` before working on any of these**, each has a trap filed there:
-launchd, plists and the nightly's timing or network gate · timeouts on a host that
-sleeps · SQLite week bucketing · the weekly-rollup sync leg and `prompt_version` ·
-Turso aggregates and UptimeRobot ratios (both arrive as strings) · health targets, the
-SPA catch-all and deep checks over an autosuspending DB · testing UptimeRobot alerting ·
-`vercel env add`, Vercel logs and Vercel diagnostics · `op inject` · `GARM_GATING` ·
-public drafts and reading `/api/public_history` · `/api/private_history` · prompt
-counts before 2026-08-14 · `work.zsh` · any "we tested it, it isn't that" · two sources
-that disagree about when.
+**Read `docs/traps.md` before any of these tasks.** Each has a trap filed there, and
+most look like ordinary work until they bite:
+
+- Writing SQL that groups by week, or reading `SUM()`/`COUNT()` or an uptime ratio into
+  chart or average math (the numbers arrive as strings).
+- Changing a sync leg, or reading a NULL `prompt_version` as a broken one.
+- Touching a launchd plist, the nightly's schedule, ordering or network gate, or any
+  timeout on this laptop, which sleeps.
+- Adding or editing a health target, a deep check, or an UptimeRobot monitor or alert test.
+- Setting a Vercel env var, reading Vercel logs, or diagnosing a Vercel deploy link.
+- Running `op inject`, or resetting env where `GARM_GATING` lives.
+- Drafting or publishing public rows, or reading `/api/public_history` or
+  `/api/private_history`.
+- Comparing prompt counts across 2026-08-14.
+- Editing `work.zsh`.
+- Concluding "we tested it, it isn't that", or reconciling two sources that disagree
+  about when something happened.
 
 ### Testing
 
