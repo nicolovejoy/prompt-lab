@@ -16,6 +16,8 @@ rules and follow the relevant pointers below rather than loading every plan.
 | Installing or changing the page-view beacon | [Beacon interface](beacon.md) |
 | Cross-session communication | [Handoff channel](handoff-repo-plan.md) |
 | Routine versus historical scripts | [Script inventory](../scripts/README.md) |
+| Before touching launchd, sync legs, health targets, Vercel env or public drafts | [Traps](traps.md) |
+| Before proposing to change a settled decision | [Settled decisions](settled.md) |
 | Why an earlier decision was made | [History](history.md) |
 | Previous UI and plans | [Archived source](../archive/README.md), [archived plans](archive/README.md) |
 | Public publishing review trail | [Public drafts](../drafts/README.md) |

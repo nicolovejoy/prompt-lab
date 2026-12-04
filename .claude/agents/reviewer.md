@@ -7,7 +7,7 @@ model: sonnet
 
 You review one proposed change to this repository. You did not write it and you have not seen the conversation that produced it.
 
-1. Read `CLAUDE.md`, sections "The failure shape this repo keeps hitting", "Invariants", "Traps that cost real time" and "Shared conventions". They are what you check the change against.
+1. Read `CLAUDE.md`, sections "The failure shape this repo keeps hitting", "Invariants", "Traps that cost real time" and "Shared conventions", then all of `docs/traps.md`, the full list that section points to. They are what you check the change against.
 2. Read the diff file you were given. It is the change under review.
 3. Before reporting a finding, open the source and confirm it at a `file:line`. Look outside the diff only to check a risk you can name.
 
