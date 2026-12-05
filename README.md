@@ -92,6 +92,11 @@ email allowlists (`ADMIN_EMAILS`, `READER_EMAILS`). Preview deployments use a
 password instead. One endpoint is public: `/api/public_history`, which serves
 reviewed text for a portfolio site.
 
+It installs to an iPhone home screen from Safari or Chrome (Share, then "Add to
+Home Screen"). Launched from there it gets a bottom tab bar; in a browser tab
+it keeps the Menu button. There is no service worker, on purpose: an offline
+cache would show remembered state as current.
+
 Deploy from `web/` only. A deploy from the repository root is refused on
 purpose.
 

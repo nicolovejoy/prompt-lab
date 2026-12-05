@@ -17,11 +17,15 @@ rules and follow the pointers below instead of loading every plan.
 | --- | --- |
 | Open work and deferred decisions | [Current work](current-work.md) |
 | Storage, privacy, authentication | [Data and access](data-and-access.md) |
+| The recurring failure and the rules from it | [Failure shape](failure-shape.md) |
+| What must never be broken, with reasons | [Invariants](invariants.md) |
+| Running and writing tests | [Testing](testing.md) |
 | Before touching launchd, sync legs, health targets, Vercel env or public drafts | [Traps](traps.md) |
 | Before proposing to change a settled decision | [Settled decisions](settled.md) |
 | Costs and measurement | [Cost tracking](cost-tracking.md), [measurement policy](measurement-policy.md) |
 | Health checks and machines | [Health convention](health-convention.md), [Pi inventory](pi-inventory.md) |
 | Installing or changing the page-view beacon | [Beacon interface](beacon.md) |
+| Why each shared convention exists | [Shared conventions detail](shared-conventions-detail.md) |
 | Notes between repositories | [Handoff channel](handoff-repo-plan.md) |
 | Routine versus historical scripts | [Script inventory](../scripts/README.md) |
 | Publishing to the public endpoint | [Public drafts](../drafts/README.md) |

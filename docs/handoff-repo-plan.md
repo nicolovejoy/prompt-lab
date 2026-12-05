@@ -125,3 +125,22 @@ collide) at the cost of a more complex read model — defer until it hurts.
 
 Files stay plain markdown throughout. `rm -rf ~/src/.handoff/.git` + strip the hook
 stanza returns to exactly the pre-migration state. No lock-in.
+
+## Usage
+
+Moved out of `CLAUDE.md` on 2026-12-04, unchanged. `CLAUDE.md` keeps the short form.
+
+This repo coordinates with peer repos (selected-projects, prntd) via an append-only shared log living in the **standalone private git repo `nicolovejoy/handoff`**, cloned to `~/src/.handoff` on the laptop (the mini never had a clone; it was shut down 2026-09-25). One file per pairing, each with a `repos: [a, b]` front-matter manifest. The SessionStart hook auto-injects, per matching file, the dated `### ` headlines newer than 30 days plus an active-entry count (`HANDOFF_HEADLINE_DAYS` overrides the window). Bodies are not injected — `cat` the file when a headline matters. Full bodies used to be injected and reached 193 KB per session start (2026-09-13).
+
+**Writing a cross-repo note** — never hand-edit + manually `git push`; use the wrapper so the pull-rebase/commit/push is atomic and conflicts surface loudly:
+
+```
+~/.claude/bin/handoff.sh append <file> "$(cat <<'EOF'
+### YYYY-MM-DD <from> → <to>: <subject>
+
+<body>
+EOF
+)"
+```
+
+The heredoc matters: `block-secrets.sh` reads a plain quoted body as commands, so a note that mentions `cat .env` or `op read` is refused. It inserts the entry at the **top** of `## Active`. When an entry is acted on, move it under `## Archived` with a one-line outcome (a normal Edit), then `~/.claude/bin/handoff.sh sync`. Exit codes: 0 ok · 3 conflict (kept local, resolve in `~/src/.handoff`) · 4 offline (kept local, re-run `sync` later) · 5 lock contention · 6 repo unwritable (no writable root over `~/src/.handoff`, not a lock). Design + 26/26 pressure test: `docs/handoff-repo-plan.md`, `workflow/handoff-sim/`.

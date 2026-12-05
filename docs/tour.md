@@ -18,8 +18,8 @@ What to notice:
   decisions that are closed.
 - It stays under a size limit. Detail moves to `docs/` and the file keeps a
   pointer. `/workflow-maintenance` does the trimming.
-- Most rules carry their reason and a date, so a later reader can tell whether
-  they still apply.
+- Each rule is one or two lines. Its reason and date are one pointer away, so
+  a later reader can tell whether it still applies.
 
 Start your own with ten lines. Add a rule when something goes wrong twice.
 
@@ -57,7 +57,8 @@ of the work reads only the diff and the rules. Two rounds at most.
 
 ## 5. Writing down failures
 
-Read "The failure shape this repo keeps hitting" in `CLAUDE.md`, then
+Read "The failure shape this repo keeps hitting" in `CLAUDE.md`, then the
+[full account](failure-shape.md), [invariants](invariants.md),
 [traps](traps.md) and [settled decisions](settled.md).
 
 Eight incidents had one cause: a job kept running after its output stopped. The
