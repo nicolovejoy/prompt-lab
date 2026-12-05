@@ -1,210 +1,158 @@
-# prompt-lab / Prompt-Labs
+# prompt-lab
 
-Workflow tools and dashboards for tracking Claude Code sessions across projects.
+A personal system for working with Claude Code across many repositories. It
+logs every prompt and session to a local SQLite database, summarizes the work
+each night with the Claude API, and shows the result in a private cloud
+dashboard and a daily email. It also holds the slash commands, hooks and
+conventions that every one of the owner's repositories shares.
 
-[Documentation index](docs/README.md)
+It is one person's working setup, published as a reference. It is not packaged
+for installation by others; see [Running it yourself](#running-it-yourself).
 
-Every session is logged, summarized, and surfaced in a cloud dashboard. Slash commands handle session start/end and review. Nightly synthesis generates daily summaries, weekly rollups, and project snapshots. Optional email reviews and bi-monthly reports via the Anthropic API and Resend.
+New here? Read [the tour](docs/tour.md). The full index is
+[docs/README.md](docs/README.md).
 
-## What it does
+## How it works
 
-- **Auto-logs prompts** via a Claude Code hook on every submission
-- **Tracks sessions** with summaries, commit links, and token usage
-- **Synthesizes patterns** nightly — daily summaries, weekly rollups, project snapshots
-- **Cloud dashboard** on Vercel — auth-protected, reads from Turso; project cards, session history, cost tracking, and Ask (NLP Q&A)
-- **Email reviews** (optional) — daily + weekly session digests via Resend
-- **Bi-monthly reports** (optional) — longer-form markdown reports saved locally
-
-## Setup
-
-### 1. Clone and install
-
-```bash
-git clone https://github.com/nicolovejoy/prompt-lab.git ~/src/prompt-lab
-cd ~/src/prompt-lab
-./workflow/install.sh
+```
+Claude Code hooks ──> local SQLite (raw prompts, sessions, commits)
+                           │
+        nightly pipeline ──> summaries, rollups, costs   (Claude API)
+                           │
+        sync_to_turso.py ──> Turso   (processed tables only, never raw prompts)
+                           │
+              dashboard (web/, Vercel, Google sign-in)   +   daily email (Resend)
 ```
 
-This will:
-- Create a Python virtualenv and install dependencies
-- Copy slash commands to `~/.claude/commands/`
-- Generate and load launchd plists (macOS scheduled jobs)
-- Print the `~/.claude/settings.json` snippet to add manually
+Raw prompt text never leaves the machine it was typed on. Only generated
+summaries and numbers are synced. The storage tiers and the access model are in
+[docs/data-and-access.md](docs/data-and-access.md).
 
-Then add the printed snippet to `~/.claude/settings.json` and restart Claude Code.
+## What is in the repository
 
-### 2. Configure environment
+- `workflow/commands/`: slash commands, installed to `~/.claude/commands/`.
+- `workflow/hooks/`: Claude Code hooks (prompt logging, session start, session stop, secret blocking).
+- `workflow/bin/`: the scripts the commands and hooks call, installed to `~/.claude/bin/`.
+- `workflow/claude-md-shared.md`: conventions copied into each repository's `CLAUDE.md`.
+- `.claude/agents/reviewer.md`: a subagent that reviews a diff before a pull request.
+- `store/`: the storage interface, with SQLite and Turso backends.
+- `nightly_pipeline.py`: the one scheduled job. It runs the stages below in order.
+- `synthesizer.py`, `send-review.py`, `generate-report.py`, `pull_api_costs.py`, `sync_to_turso.py`: the stages.
+- `web/`: the dashboard. One HTML file (Preact and HTM, no build step) and Python serverless functions.
+- `scripts/`: tests, checks and one-off repairs. See [scripts/README.md](scripts/README.md).
+- `drafts/`: reviewed text published to the one public endpoint. See [drafts/README.md](drafts/README.md).
+- `archive/`: retired source, kept for reference.
+- `CLAUDE.md`: the instructions an agent reads at the start of every session here.
+- `BULLETIN.md`: conventions announced to the agents in every other repository.
 
-Copy the example and fill in your values:
+## Slash commands
 
-```bash
-cp env.example .env
-```
+- `/readup`: start a session. Registers it, checks the remote, CI and public-data drift, and reports where the project stands.
+- `/handoff`: end a session. Saves findings and next steps, links the commits, closes the session.
+- `/handoff-full`: the same, and refreshes the day's summary and any due weekly rollup at once.
+- `/pulse`: short status of the current session.
+- `/roadmap`: read-only digest of next steps and open issues.
+- `/resync`: checks the roadmap against the code and reports what has drifted.
+- `/review`: summary of recent work across projects.
+- `/bulletin`: reads `BULLETIN.md`.
+- `/workflow-maintenance`: trims `CLAUDE.md` and reviews memory and the maintenance backlog.
+- `/localize`: adds a French version of a repository's reader-facing pages.
+- `/ask`: natural-language question over the stored summaries.
 
-Edit `.env` with your keys and email addresses. See [Configuration](#configuration) below for details on each variable.
+## Hooks
 
-### 3. Set up CLAUDE.md (optional)
+- `log-prompt.sh` (UserPromptSubmit): writes each prompt to the local database.
+- `session-start.sh` (SessionStart): gives the agent the date, the machine, the last session's summary, recent commits and cross-repository notes.
+- `session-stop.sh` (Stop): records the session's final token count.
+- `block-secrets.sh` (PreToolUse): refuses commands that would print secret files into the session. What it cannot catch is listed in [docs/current-work.md](docs/current-work.md).
 
-`workflow/CLAUDE.md.template` is a starting point for `~/.claude/CLAUDE.md`:
+## Nightly pipeline
 
-```bash
-cp workflow/CLAUDE.md.template ~/.claude/CLAUDE.md
-```
+One launchd job, `com.promptlab.nightly`, starts `nightly_pipeline.py` at 02:30.
+The stages run in order:
 
-## Configuration
+1. `scrub`: close stale sessions.
+2. `cost-pull`: fetch API usage and cost.
+3. `synthesizer`: write daily summaries, weekly rollups and project snapshots.
+4. `sync-summaries`: push processed tables to Turso.
+5. `review`: send the daily email.
+6. `report`: write the twice-monthly report when one is due.
+7. `publish`: push again, so the dashboard has what the email reported.
 
-All configuration lives in `.env` (gitignored — never committed). See `env.example` for the template.
-
-### Required
-
-- `ANTHROPIC_API_KEY` — needed for the synthesizer (nightly summaries) and review emails. Get one at [console.anthropic.com](https://console.anthropic.com). Place it in `.env.local`.
-
-### Optional (email reviews)
-
-Review emails are entirely optional. Without these, everything else works — dashboards, slash commands, synthesizer, prompt logging.
-
-- `RESEND_API_KEY` — API key from [Resend](https://resend.com). Free tier allows 100 emails/day.
-- `REVIEW_FROM_EMAIL` — sender address (e.g. `reviews@yourdomain.com`). Must be from a domain you've verified in Resend.
-- `REVIEW_TO_EMAIL` — recipient address (e.g. `you@example.com`).
-
-#### Setting up Resend
-
-To send review emails, each user needs their own [Resend](https://resend.com) account:
-
-1. Sign up at resend.com (free tier is fine)
-2. Add and verify a sending domain (Resend walks you through adding DNS records)
-3. Create an API key
-4. Set all four email-related variables in your `.env`
-
-If you don't want email reviews, simply omit the Resend variables. The synthesizer and dashboards work independently.
-
-### Optional (cloud dashboard)
-
-The cloud dashboard reads from Turso (hosted SQLite) and is deployed to Vercel.
-
-- `TURSO_DATABASE_URL` — Turso database URL
-- `TURSO_AUTH_TOKEN` — Turso auth token
-- `AUTH_SECRET` — HMAC token-signing key, plus the preview-only password login (production auth is Google OAuth, see below)
-- `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ADMIN_EMAILS`, `READER_EMAILS` — Google sign-in for production (`ADMIN_EMAILS`/`READER_EMAILS` are email allowlists, not secrets)
-- `BEACON_SALT` — visitor-hash salt for the page-view beacon, independent of `AUTH_SECRET`
-- `ANTHROPIC_API_KEY` — also used for the cloud dashboard's Ask feature
-
-To self-host: fork the repo, create a Turso database, set the env vars above in Vercel, deploy `web/` to Vercel.
-
-### What's private
-
-These files contain your personal configuration and are **never committed** (gitignored):
-
-- `.env` / `.env.local` — API keys and email addresses
-- `~/.claude/prompt-history.db` — your session data
-- `~/.claude/state/prompt-lab/` — generated reports and the nightly log (personal project details). Kept outside the checkout on purpose: anything inside it is one bad deploy from public.
-
-Everything else in the repo is shared infrastructure with no personal details.
+The log is `~/.claude/state/prompt-lab/logs/nightly-pipeline.log`, outside the
+checkout. A separate daily health email, sent from Vercel, checks that each
+job's output is fresh. The reasoning is in `CLAUDE.md` under "The failure shape
+this repo keeps hitting".
 
 ## Dashboard
 
-The dashboard is the Vercel app in `web/` (Preact + HTM frontend, Python serverless API, reads from Turso).
+`web/` is deployed to Vercel and reads from Turso. Pages: overview, activity,
+costs, health, visitors and about. Production sign-in is Google OAuth with two
+email allowlists (`ADMIN_EMAILS`, `READER_EMAILS`). Preview deployments use a
+password instead. One endpoint is public: `/api/public_history`, which serves
+reviewed text for a portfolio site.
+
+Deploy from `web/` only. A deploy from the repository root is refused on
+purpose.
 
 ```bash
 cd web && vercel --prod
 ```
 
-Auth-protected (cookie-based, single password). Features: overview stats, project detail, cost tracking, weekly rollups, review snapshots, and Ask (NLP Q&A powered by Claude). Push local SQLite data up with `python sync_to_turso.py`.
+## Running it yourself
 
-## Slash commands
+A fresh clone does not work as it stands. What is missing:
 
-All commands live in `~/.claude/commands/` and work across every repo. Source of truth is `workflow/commands/` — run `install.sh` to sync after updates.
+- **No schema for the raw tables.** Nothing in the repository creates
+  `prompts`, `sessions` or `commits`. They predate the storage layer and exist
+  only on the owner's machines, so on a new machine the logging hook and
+  `/readup` fail.
+- **`install.sh` does more than install this project.** It appends two lines to
+  `~/.zshrc`, installs a personal iTerm2 launcher, installs a global
+  secret-blocking hook, and loads the launchd job. It installs
+  `anthropic` unpinned and does not read `requirements.txt`.
+- **Paths are assumed.** Several scripts expect the checkout at
+  `~/src/prompt-lab` and a private notes repository at `~/src/.handoff`. Some
+  honor `PROMPT_LAB_DIR` or `HANDOFF_REPO`; some do not.
+- **Personal data is in the code.** The health targets in
+  `web/api/health_report.py` and `scripts/uptimerobot.py` are the owner's
+  sites. `env.tpl` holds references to the owner's 1Password vault.
+  `workflow/claude-md-shared.md` is written to one person by name.
+- **macOS only.** Scheduling is launchd, and the shell integration is zsh and
+  iTerm2.
+- **The dashboard needs accounts.** Turso, Vercel, a Google OAuth client, and
+  Resend with a verified domain for email.
 
-`/readup` — start a session: registers it in DB, reads CLAUDE.md, shows recent git log
+The parts worth copying do not need any of that. A slash command is one
+markdown file and a hook is one shell script. [The tour](docs/tour.md) lists
+which to read first.
 
-`/handoff` — save findings, decisions and next steps, capture commits, close only this session
+## Configuration
 
-`/handoff-full` — also refresh the whole-day summary and due weekly rollups now
+Environment variables are read from `.env` and then `.env.local` in the
+repository root. Both are gitignored. `env.example` lists the variables, and
+`env.tpl` is the owner's 1Password template for the same set.
 
-`/workflow-maintenance` — explicitly review project docs, memory and maintenance backlog
+- `ANTHROPIC_API_KEY`: nightly synthesis and the review email.
+- `ANTHROPIC_ADMIN_KEY`: the cost pull.
+- `RESEND_API_KEY`, `REVIEW_FROM_EMAIL`, `REVIEW_TO_EMAIL`: the review email. Omit to skip email.
+- `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`: the cloud database.
+- `AUTH_SECRET`: signs the dashboard's session cookie, and is the preview password.
+- `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ADMIN_EMAILS`, `READER_EMAILS`: production sign-in.
+- `BEACON_SALT`: salt for the anonymous visitor hash.
+- `CRON_SECRET`, `HEALTH_TO_EMAIL`, `UPTIMEROBOT_API_KEY`: the daily health email.
 
-Readup does no summary backfill; nightly
-handles completed Pacific days, including sessions without prompt logs. Recaps reach
-the cloud after a successful nightly synthesis and sync.
+## Tests
 
-Shared conventions are materialized into each repo's `CLAUDE.md`.
-`sync-shared-md.sh --check <file>` distinguishes a clean old block (`behind`) from
-local edits or malformed markers (`tampered`); apply refuses tampered blocks. Use
-`sync-shared-fleet.sh` for a read-only tab-separated inventory of every `CLAUDE.md` across
-repositories under `~/src`. Its explicit `--apply` mode updates only verified
-`behind` or `missing` blocks; it never creates absent files, commits, or pushes.
-A Fossil checkout (no `.git`, a `.fslckout` or `_FOSSIL_` file in the directory) is a
-member too; its lines carry a fourth `fossil` column.
-A repository git cannot read is listed as `unreadable` and the run exits nonzero,
-as does a root that holds no repositories or checkouts at all.
-
-`/review [N] [project] [-v]` — session review across projects for last N days (default: 7), optional verbose mode for non-technical audience
-
-`/ask` — query the knowledge store with natural language
-
-## Scheduled jobs
-
-One launchd job installed by `install.sh` (macOS only):
-
-`com.promptlab.nightly` — runs `nightly_pipeline.py` at 2:30am, logs to
-`~/.claude/state/prompt-lab/logs/nightly-pipeline.log`. One ordered run: cost pull → synthesizer → sync
-summaries to Turso → review email → bi-monthly report (when the current
-half-month has none yet) → publish to Turso. Ordering, dependencies, and per-stage (monotonic) timeouts
-live in `nightly_pipeline.py`, which runs from the repo checkout — editing it
-is live the next night with no reinstall; only the plist's start time needs a
-re-render. The review email includes daily and weekly recaps (Saturday goes
-deeper) and only sends if Resend is configured; reports land in `~/.claude/state/prompt-lab/reports/`.
-
-Manage it:
+The tests are standalone scripts, not pytest.
 
 ```bash
-launchctl list | grep promptlab        # verify registered
-launchctl start com.promptlab.nightly  # trigger a full run manually
+for f in scripts/test_*.py; do .venv/bin/python "$f"; done
+node scripts/test_frontend_pure.mjs
 ```
 
-## Repository structure
-
-```
-prompt-lab/
-├── store/
-│   ├── base.py            # KnowledgeStore ABC (backend-agnostic)
-│   ├── sqlite_store.py    # SQLite backend (local, default)
-│   └── turso_store.py     # Turso HTTP backend (cloud)
-├── web/
-│   ├── index.html         # Cloud frontend (Preact + HTM)
-│   ├── auth_helper.py     # Cookie-based auth
-│   ├── turso_helper.py    # Turso HTTP client
-│   ├── vercel.json        # Vercel config
-│   └── api/               # Python serverless functions
-├── archive/              # Historical UI and utilities; not active entry points
-├── workflow/
-│   ├── commands/          # Slash command source of truth
-│   │   ├── readup.md
-│   │   ├── handoff.md
-│   │   ├── review.md
-│   │   └── ask.md
-│   ├── hooks/
-│   │   ├── log-prompt.sh      # UserPromptSubmit hook
-│   │   └── session-stop.sh    # Stop hook (final token count)
-│   ├── com.promptlab.nightly.plist
-│   ├── CLAUDE.md.template
-│   └── install.sh
-├── claude_api.py          # Shared Claude API utilities + env loading
-├── synthesizer.py         # Nightly synthesis (summaries, rollups, snapshots)
-├── send-review.py         # Daily review email (optional)
-├── generate-report.py     # Bi-monthly report generator (optional)
-├── sync_to_turso.py       # Push processed tables to Turso (no raw prompts)
-├── env.example           # Configuration template
-└── README.md
-```
-
-## Database
-
-SQLite at `~/.claude/prompt-history.db` — created automatically on first prompt.
-
-Key tables: `prompts`, `sessions` (with `token_count`), `commits`, `daily_summaries`, `weekly_rollups`, `projects`, `project_snapshots`, `review_snapshots`, `synthesis_log`.
-
-Not included in this repo (`.gitignore`). Back up or sync separately.
+CI runs ruff and the suites listed in `.github/workflows/test.yml`, then deploys
+`web/` when they pass. No test touches the real database.
 
 ## License
 

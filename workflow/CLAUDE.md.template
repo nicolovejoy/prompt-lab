@@ -21,12 +21,11 @@
 # Prompt History
 
 SQLite database at `~/.claude/prompt-history.db` tracks:
-- **prompts**: Auto-logged via hook, tagged at /handoff
+- **prompts**: Auto-logged via hook
 - **commits**: Git commits linked to sessions
 - **sessions**: Session start/end times per project
 
-Hook at `~/.claude/hooks/log-prompt.sh` auto-captures all prompts.
-/prompts queries history (filters: project, `tag:<name>`).
+The `UserPromptSubmit` hook `workflow/hooks/log-prompt.sh` captures prompts.
 
 # Next Steps
 
