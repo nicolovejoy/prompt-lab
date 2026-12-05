@@ -200,7 +200,7 @@ As built: `login.py` `do_GET` handles `?provider=google` (the initiate/redirect)
 **Pass:** Google sign-in sets the cookie; `GET /api/login` returns role **and** email. Verified live 2026-07-21.
 
 ### 2.2 email→role mapping — SHIPPED 2026-07-21 (PR #29, amended same day in #32)
-Env allowlist (`ADMIN_EMAILS`), **not** a table — the table is Garm's job. Amended same day: `READER_EMAILS` added (Elijah, `elovejoy5@gmail.com`) for full read access, no Ask/metadata; admin wins on overlap.
+Env allowlist (`ADMIN_EMAILS`), **not** a table — the table is Garm's job. Amended same day: `READER_EMAILS` added (Elijah) for full read access, no Ask/metadata; admin wins on overlap.
 
 **Pass:** `nlovejoy@me.com` → admin. An unknown email → an explicit 403 with a readable message, never a blank page or a silent admin grant. Verified live.
 

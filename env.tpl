@@ -42,8 +42,9 @@ GOOGLE_CLIENT_SECRET=op://dev-secrets/Prompt Lab Google OAuth/client_secret
 # admin wins on overlap. Vercel Production only — callback.py is their sole
 # reader and previews never serve the OAuth callback.
 ADMIN_EMAILS=nlovejoy@me.com
-# Read-only dashboard access (no Ask, no metadata edits).
-READER_EMAILS=elovejoy5@gmail.com
+# READER_EMAILS: read-only dashboard access (no Ask, no metadata edits).
+# Set in Vercel Production only. The addresses are other people's, so they
+# are not kept in this public repository.
 
 # Daily health email (web/api/health_report.py, issue #34). Vercel Production
 # only — the cron runs there, local never sends. CRON_SECRET authenticates
