@@ -18,7 +18,7 @@ import os
 import time
 import urllib.error
 import urllib.request
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from .base import (
     KnowledgeStore,
@@ -226,6 +226,31 @@ class TursoKnowledgeStore(KnowledgeStore):
             {"sql": """
                 CREATE INDEX IF NOT EXISTS idx_nightly_runs_started
                     ON nightly_runs(started_at)
+            """},
+            {"sql": """
+                CREATE TABLE IF NOT EXISTS model_prices (
+                    model TEXT NOT NULL,
+                    effective_date TEXT NOT NULL,
+                    input_cents REAL NOT NULL,
+                    output_cents REAL NOT NULL,
+                    cache_write_5m_cents REAL,
+                    cache_write_1h_cents REAL,
+                    cache_read_cents REAL,
+                    source TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    PRIMARY KEY (model, effective_date)
+                )
+            """},
+            {"sql": """
+                CREATE TABLE IF NOT EXISTS price_checks (
+                    date TEXT PRIMARY KEY,
+                    checked_at TEXT NOT NULL,
+                    outcome TEXT NOT NULL,
+                    models_seen INTEGER NOT NULL DEFAULT 0,
+                    changes TEXT NOT NULL DEFAULT '[]',
+                    unpriced TEXT NOT NULL DEFAULT '[]',
+                    note TEXT
+                )
             """},
             {"sql": """
                 CREATE TABLE IF NOT EXISTS project_snapshots (
@@ -676,6 +701,68 @@ class TursoKnowledgeStore(KnowledgeStore):
             for col in ("stages", "claims"):
                 raw = row.get(col)
                 row[col] = json.loads(raw) if raw else None
+        return rows
+
+    # ---- Model prices ----
+
+    def upsert_model_price(self, *, model, effective_date, input_cents,
+                           output_cents, cache_write_5m_cents=None,
+                           cache_write_1h_cents=None, cache_read_cents=None,
+                           source):
+        # Prices go as floats so Turso stores REAL, never text.
+        def _f(v):
+            return None if v is None else float(v)
+
+        self._execute("""
+            INSERT OR REPLACE INTO model_prices
+                (model, effective_date, input_cents, output_cents,
+                 cache_write_5m_cents, cache_write_1h_cents, cache_read_cents,
+                 source, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, [model, effective_date, _f(input_cents), _f(output_cents),
+              _f(cache_write_5m_cents), _f(cache_write_1h_cents),
+              _f(cache_read_cents), source,
+              datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")])
+
+    def get_model_prices(self):
+        result = self._execute(
+            "SELECT * FROM model_prices ORDER BY model, effective_date")
+        return self._rows_to_dicts(result)
+
+    def upsert_price_check(self, *, date, checked_at, outcome, models_seen=0,
+                           changes=None, unpriced=None, note=None):
+        # The WHERE on the conflict branch is the rule: a later refused or
+        # failed run must not erase the day's good check.
+        self._execute("""
+            INSERT INTO price_checks
+                (date, checked_at, outcome, models_seen, changes, unpriced, note)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(date) DO UPDATE SET
+                checked_at = excluded.checked_at,
+                outcome = excluded.outcome,
+                models_seen = excluded.models_seen,
+                changes = excluded.changes,
+                unpriced = excluded.unpriced,
+                note = excluded.note
+            WHERE NOT (price_checks.outcome = 'ok'
+                       AND excluded.outcome IN ('refused', 'failed'))
+        """, [date, checked_at, outcome, models_seen,
+              json.dumps(changes or []), json.dumps(unpriced or []), note])
+
+    def get_price_checks(self, *, since=None, limit=30):
+        clauses, args = ["1=1"], []
+        if since:
+            clauses.append("date >= ?")
+            args.append(since)
+        sql = (f"SELECT * FROM price_checks WHERE {' AND '.join(clauses)} "
+               "ORDER BY date DESC LIMIT ?")
+        args.append(limit)
+        rows = self._rows_to_dicts(self._execute(sql, args))
+        for row in rows:
+            for col in ("changes", "unpriced"):
+                row[col] = json.loads(row[col]) if row.get(col) else []
+            # Turso sends integers as strings.
+            row["models_seen"] = int(row["models_seen"] or 0)
         return rows
 
     # ---- Project snapshots ----
