@@ -8,7 +8,7 @@ Reasons and incidents: `prompt-lab/docs/shared-conventions-detail.md`.
 
 - **Bare URLs.** Print the full `https://…` or `http://localhost:…` URL. Never a page name alone, never a markdown `[label](url)` link.
 
-- **Number multiple questions** (1., 2., 3.). A single question needs no number.
+- **Number multiple questions** (1., 2., 3.). A single question needs no number. Ask no more than 3 to 5 at a time when they are complicated.
 
 - **Never ask Nico to recall a past event.** Look it up (history DB, git, logs), then propose something concrete. This overrides the brainstorming skill's "walk me through the last time" questions.
 
