@@ -441,7 +441,29 @@ class SqliteKnowledgeStore(KnowledgeStore):
                     file=sys.stderr,
                 )
 
+        self._seed_model_prices()
         self._conn.commit()
+
+    def _seed_model_prices(self) -> None:
+        """Fill an empty model_prices with the seed, dated to price all history.
+
+        Only an empty table: once the page check has written rows, the seed
+        must never overwrite or re-add them. Turso is not seeded; it gets
+        these rows through the sync leg.
+        """
+        if self._conn.execute("SELECT 1 FROM model_prices LIMIT 1").fetchone():
+            return
+        # Imported here so the store package does not depend on the repo-root
+        # module at import time.
+        from pricing import SEED_EFFECTIVE_DATE, SEED_PRICES
+        now = _utc_now_iso()
+        self._conn.executemany("""
+            INSERT INTO model_prices
+                (model, effective_date, input_cents, output_cents, source,
+                 created_at)
+            VALUES (?, ?, ?, ?, 'seed', ?)
+        """, [(slug, SEED_EFFECTIVE_DATE, p["input_cents"], p["output_cents"], now)
+              for slug, p in SEED_PRICES.items()])
 
     # Columns copied to the archive, per live table. The archive keeps the
     # prose, what produced it, and when — not the counts, which are cheap to

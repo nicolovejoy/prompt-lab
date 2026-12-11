@@ -6,7 +6,8 @@ Self-contained: uses in-memory SQLite, no network, no pytest.
 Prints PASS/FAIL per test. Exits 0 if all pass, 1 if any fail.
 
 Covers:
-- _compute_usd: exact model, prefix fallback, unknown, empty
+- _compute_usd: seeded prices, real and multiplier cache prices, dated
+  rows, no sibling fallback, unknown, empty
 - _bucket_to_date, _ws_id helpers
 - Cents → USD conversion edge cases (None, malformed, integer-string)
 - Store idempotency: upsert_api_usage / upsert_api_cost / upsert_claude_code_usage
@@ -24,7 +25,8 @@ sys.path.insert(0, str(ROOT))
 import io  # noqa: E402
 from contextlib import redirect_stderr  # noqa: E402
 
-import pull_api_costs  # noqa: E402
+import pricing  # noqa: E402
+from pricing import PriceBook, load_price_book  # noqa: E402
 from pull_api_costs import (  # noqa: E402
     DEFAULT_WORKSPACE_SENTINEL,
     UNMAPPED_PROJECT,
@@ -61,98 +63,126 @@ def test(name: str):
 
 
 # === _compute_usd ===
+# Prices come from a store seeded the way a fresh install is, so these tests
+# also pin that the seed carries today's prices.
 
-@test("_compute_usd: exact-model match prices correctly")
+def _seeded_book() -> PriceBook:
+    return load_price_book(make_store())
+
+
+def _usd(book, model, *, inp=0, read=0, w5=0, w1=0, out=0, date="2026-12-11"):
+    return _compute_usd(book, model, date, input_tokens=inp,
+                        cache_read_tokens=read, cache_write_5m_tokens=w5,
+                        cache_write_1h_tokens=w1, output_tokens=out)
+
+
+@test("_compute_usd: a seeded model prices correctly")
 def _():
     # Sonnet 4.6: $3/M input, $15/M output. 1M input + 1M output → $18.
-    usd = _compute_usd("claude-sonnet-4-6", 1_000_000, 0, 0, 1_000_000)
+    usd = _usd(_seeded_book(), "claude-sonnet-4-6", inp=1_000_000, out=1_000_000)
     assert abs(usd - 18.0) < 1e-9, f"got {usd}"
 
 
-@test("_compute_usd: input-side tokens sum (uncached + cached + cache_creation)")
+@test("_compute_usd: seed has no cache prices, so cache tokens use the multipliers")
 def _():
-    # 500k uncached + 300k cached + 200k cache_creation = 1M input @ $3/M = $3.
-    usd = _compute_usd("claude-sonnet-4-6", 500_000, 300_000, 200_000, 0)
+    # Sonnet 4.6 input $3/M: read 0.1x = $0.30, 5m write 1.25x = $3.75,
+    # 1h write 2x = $6. 1M of each → $10.05.
+    usd = _usd(_seeded_book(), "claude-sonnet-4-6",
+               read=1_000_000, w5=1_000_000, w1=1_000_000)
+    assert abs(usd - 10.05) < 1e-9, f"got {usd}"
+
+
+@test("_compute_usd: real cache prices, on the usage row's date")
+def _():
+    s = make_store()
+    s.upsert_model_price(model="claude-opus-5-5", effective_date="2026-12-14",
+                         input_cents=300, output_cents=1500,
+                         cache_write_5m_cents=375, cache_write_1h_cents=600,
+                         cache_read_cents=15, source="page")
+    book = load_price_book(s)
+    # Before the change the seed row ($4 in, no cache prices) is in force.
+    before = _usd(book, "claude-opus-5-5", read=1_000_000, date="2026-12-13")
+    assert abs(before - 0.40) < 1e-9, f"got {before}"
+    # From the change: 1M read $0.15 + 1M 5m write $3.75 + 1M 1h write $6.
+    after = _usd(book, "claude-opus-5-5", read=1_000_000, w5=1_000_000,
+                 w1=1_000_000, date="2026-12-14")
+    assert abs(after - 9.90) < 1e-9, f"got {after}"
+
+
+@test("_compute_usd: no sibling fallback; claude-sonnet-4-20250514 is unpriced until its row exists")
+def _():
+    book = _seeded_book()
+    pricing._warned_unpriced.clear()
+    buf = io.StringIO()
+    with redirect_stderr(buf):
+        usd = _usd(book, "claude-sonnet-4-20250514", inp=1_000_000)
+    assert usd == 0.0, f"borrowed a sibling's price: {usd}"
+    assert "claude-sonnet-4-20250514" in buf.getvalue(), buf.getvalue()
+    s = make_store()
+    s.upsert_model_price(model="claude-sonnet-4", effective_date="1970-01-01",
+                         input_cents=300, output_cents=1500, source="page")
+    usd = _usd(load_price_book(s), "claude-sonnet-4-20250514", inp=1_000_000)
     assert abs(usd - 3.0) < 1e-9, f"got {usd}"
-
-
-@test("_compute_usd: prefix fallback matches a sibling model")
-def _():
-    # claude-sonnet-4-20250514 isn't in PRICING but should match claude-sonnet-4-6
-    # via the rsplit-on-hyphen prefix fallback ('claude-sonnet-4'). 1M input @ $3.
-    usd = _compute_usd("claude-sonnet-4-20250514", 1_000_000, 0, 0, 0)
-    assert abs(usd - 3.0) < 1e-9, f"prefix fallback failed: {usd}"
 
 
 @test("_compute_usd: truly unknown model returns 0.0 and warns once")
 def _():
-    pull_api_costs._warned_unknown_models.clear()
+    book = _seeded_book()
+    pricing._warned_unpriced.clear()
     buf = io.StringIO()
     with redirect_stderr(buf):
-        usd1 = _compute_usd("claude-mystery-99", 1_000_000, 0, 0, 1_000_000)
-        usd2 = _compute_usd("claude-mystery-99", 500_000, 0, 0, 500_000)
+        usd1 = _usd(book, "claude-mystery-99", inp=1_000_000, out=1_000_000)
+        usd2 = _usd(book, "claude-mystery-99", inp=500_000, out=500_000)
     assert usd1 == 0.0 and usd2 == 0.0
     stderr = buf.getvalue()
     assert "claude-mystery-99" in stderr, "expected warning on stderr"
     assert stderr.count("claude-mystery-99") == 1, "warning should be once per process"
 
 
-@test("_compute_usd: claude-opus-5-5 is priced, without a WARN")
+@test("_compute_usd: Claude 5.5 models are priced, without a WARN")
 def _():
-    # Opus 5.5: $4/M input, $20/M output. 1M + 1M → $24.
-    pull_api_costs._warned_unknown_models.clear()
+    # Opus 5.5 $4/$20 → $24; Sonnet 5.5 $2/$10 → $12, for 1M + 1M.
+    book = _seeded_book()
+    pricing._warned_unpriced.clear()
     buf = io.StringIO()
     with redirect_stderr(buf):
-        usd = _compute_usd("claude-opus-5-5", 1_000_000, 0, 0, 1_000_000)
-    assert abs(usd - 24.0) < 1e-9, f"got {usd}"
-    assert "WARN" not in buf.getvalue(), buf.getvalue()
-
-
-@test("_compute_usd: claude-sonnet-5-5 is priced, without a WARN")
-def _():
-    # Sonnet 5.5: $2/M input, $10/M output. 1M + 1M → $12.
-    pull_api_costs._warned_unknown_models.clear()
-    buf = io.StringIO()
-    with redirect_stderr(buf):
-        usd = _compute_usd("claude-sonnet-5-5", 1_000_000, 0, 0, 1_000_000)
-    assert abs(usd - 12.0) < 1e-9, f"got {usd}"
+        opus = _usd(book, "claude-opus-5-5", inp=1_000_000, out=1_000_000)
+        sonnet = _usd(book, "claude-sonnet-5-5", inp=1_000_000, out=1_000_000)
+    assert abs(opus - 24.0) < 1e-9, f"got {opus}"
+    assert abs(sonnet - 12.0) < 1e-9, f"got {sonnet}"
     assert "WARN" not in buf.getvalue(), buf.getvalue()
 
 
 @test("_compute_usd: Opus 4.6 and 4.7 are priced at list, $5/M in and $25/M out")
 def _():
-    # 1M + 1M → $30. These rows were $15/$75 until 2026-12-11.
+    book = _seeded_book()
     for model in ("claude-opus-4-6", "claude-opus-4-7"):
-        usd = _compute_usd(model, 1_000_000, 0, 0, 1_000_000)
+        usd = _usd(book, model, inp=1_000_000, out=1_000_000)
         assert abs(usd - 30.0) < 1e-9, f"{model}: got {usd}"
 
 
-@test("_compute_usd: Opus 4 and 4.1 keep the $15/$75 list price")
+@test("_compute_usd: Opus 4 and 4.1 keep the $15/$75 list price through their family slug")
 def _():
-    # 1M + 1M → $90. Exact keys: the prefix fallback would give these ids
-    # the 4.6 row.
+    book = _seeded_book()
     for model in ("claude-opus-4-20250514", "claude-opus-4-1-20250805",
                   "claude-opus-4-1"):
-        usd = _compute_usd(model, 1_000_000, 0, 0, 1_000_000)
+        usd = _usd(book, model, inp=1_000_000, out=1_000_000)
         assert abs(usd - 90.0) < 1e-9, f"{model}: got {usd}"
-    # Not an Opus 4/4.1 id: still falls back to the 4.6 row.
-    usd = _compute_usd("claude-opus-4-5-20251101", 1_000_000, 0, 0, 1_000_000)
-    assert abs(usd - 30.0) < 1e-9, f"got {usd}"
 
 
-@test("_compute_usd: older Sonnet models still resolve to the $3/M row")
+@test("_compute_usd: dated Haiku 4.5 id resolves to its family row")
 def _():
-    # The 5.5 rows are appended after the existing ones, so the prefix
-    # fallback must not have moved any model that resolved before.
-    for model in ("claude-sonnet-4-6", "claude-sonnet-4-20250514"):
-        usd = _compute_usd(model, 1_000_000, 0, 0, 0)
-        assert abs(usd - 3.0) < 1e-9, f"{model}: got {usd}"
+    # $1/M in, $5/M out → $6.
+    usd = _usd(_seeded_book(), "claude-haiku-4-5-20251001",
+               inp=1_000_000, out=1_000_000)
+    assert abs(usd - 6.0) < 1e-9, f"got {usd}"
 
 
 @test("_compute_usd: empty model returns 0.0")
 def _():
-    assert _compute_usd("", 100, 0, 0, 100) == 0.0
-    assert _compute_usd(None, 100, 0, 0, 100) == 0.0  # type: ignore[arg-type]
+    book = _seeded_book()
+    assert _usd(book, "", inp=100, out=100) == 0.0
+    assert _usd(book, None, inp=100, out=100) == 0.0  # type: ignore[arg-type]
 
 
 # === _bucket_to_date ===

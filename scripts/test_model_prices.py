@@ -37,8 +37,13 @@ def test(name):
 
 
 def _store():
+    # migrate() seeds model_prices; these tests are about the store methods,
+    # so they start from an empty table like the Turso store does. Seeding
+    # has its own tests in scripts/test_pricing.py.
     s = SqliteKnowledgeStore(db_path=":memory:")
     s.migrate()
+    s._conn.execute("DELETE FROM model_prices")
+    s._conn.commit()
     return s
 
 

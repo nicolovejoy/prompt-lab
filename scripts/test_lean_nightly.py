@@ -4,8 +4,14 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+import claude_api  # noqa: E402
+import pricing  # noqa: E402
 import synthesizer  # noqa: E402
 from store.sqlite_store import SqliteKnowledgeStore  # noqa: E402
+
+# estimate_cost_cents would otherwise load prices from the real history
+# database on its first call.
+claude_api._price_book = pricing.PriceBook.from_seed()
 
 store = SqliteKnowledgeStore(':memory:')
 store.migrate()
