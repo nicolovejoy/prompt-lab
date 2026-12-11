@@ -43,6 +43,8 @@ HAIKU = "claude-haiku-4-5-20251001"
 SONNET = "claude-sonnet-4-6"
 OPUS = "claude-opus-4-6"
 OPUS_47 = "claude-opus-4-7"
+OPUS_55 = "claude-opus-5-5"
+SONNET_55 = "claude-sonnet-5-5"
 
 # Pricing per million tokens (cents). Multiply tokens × value / 1_000_000
 # to get cents, then divide by 100 for dollars (see pull_api_costs._compute_usd).
@@ -56,6 +58,11 @@ PRICING = {
     # Anthropic Console pricing page if a discrepancy shows up in the
     # dashboard's computed-vs-reported delta.
     OPUS_47: {"input": 1500, "output": 7500},
+    # Claude 5.5 family: $4/$20 and $2/$10 per million tokens (list price,
+    # checked 2026-12-11). Seen in the usage pull from other projects' keys;
+    # nothing in this repo calls them.
+    OPUS_55: {"input": 400, "output": 2000},
+    SONNET_55: {"input": 200, "output": 1000},
 }
 
 
