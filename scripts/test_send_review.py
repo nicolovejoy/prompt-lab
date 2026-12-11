@@ -764,6 +764,159 @@ def _():
     assert "inline CSS" not in system and "HTML style" not in system, system
 
 
+@test("tool schema is strict, so the API validates `today` and `week` as arrays")
+def _():
+    mod = _load_send_review()
+    assert mod.REVIEW_TOOL["strict"] is True, mod.REVIEW_TOOL
+    schema = mod.REVIEW_TOOL["input_schema"]
+    assert schema["additionalProperties"] is False, schema
+    for key in ("today", "week"):
+        items = schema["properties"][key]["items"]
+        assert items["additionalProperties"] is False, (key, items)
+
+
+@test("_as_list: a raw newline inside a JSON-text paragraph still decodes")
+def _():
+    mod = _load_send_review()
+    text = '[{"project": "alpha", "paragraphs": ["line one\nline two"]}]'
+    _, html, _ = mod.render_review(
+        {"today": text, "today_note": "", "week": []}, "2026-12-10", False)
+    assert ">alpha<" in html, html
+
+
+@test("_as_list: array-shaped text that fails to decode is kept and the reason is logged")
+def _():
+    mod = _load_send_review()
+    text = '[{"project": "alpha", "paragraphs": ["cut off'
+    err = io.StringIO()
+    with redirect_stderr(err):
+        got = mod._as_list(text)
+    assert got == [text], got
+    assert "did not decode" in err.getvalue(), err.getvalue()
+
+
+@test("_as_list: a bracketed paragraph stays one item and says nothing")
+def _():
+    mod = _load_send_review()
+    err = io.StringIO()
+    with redirect_stderr(err):
+        got = mod._as_list("[Draft] shipped")
+    assert got == ["[Draft] shipped"], got
+    assert err.getvalue() == "", err.getvalue()
+
+
+class _FakeSnapshotStore:
+    """What main() writes the snapshot to once the email is out."""
+
+    def __init__(self):
+        self.snapshots = []
+
+    def migrate(self):
+        pass
+
+    def save_review_snapshot(self, **kw):
+        self.snapshots.append(kw)
+
+    def close(self):
+        pass
+
+
+_BAD_TODAY = '[{"project": "alpha", "paragraphs": ["cut off'
+
+
+def _drive_main(payloads, lead="x"):
+    """Run main() on a weekday with call_claude answering `payloads` in turn.
+
+    Returns (calls, sent, snapshots, stderr, exit_code); exit_code is None when
+    main() returns normally."""
+    import os
+    from datetime import datetime as _dt
+
+    daily = [{"date": "2026-12-09", "project": "alpha", "summary": "Shipped the exporter.",
+              "prompt_count": 3, "session_count": 1}]
+    turso = _FakeTursoStore(daily_1d=daily, weekly=daily, rollups=[])
+    snaps = _FakeSnapshotStore()
+    mod = _load_send_review_with_store(
+        lambda backend=None: turso if backend == "turso" else snaps)
+
+    class _Wednesday(_dt):
+        # A Saturday run also needs a week section; pin a weekday.
+        @classmethod
+        def now(cls, tz=None):
+            return _dt(2026, 12, 9, 2, 30)
+
+    mod.datetime = _Wednesday
+    mod.load_env = lambda: None
+    mod.get_client = lambda: object()
+    mod.heartbeat = types.SimpleNamespace(ping=lambda name: None)
+    calls = []
+    queue = list(payloads)
+
+    def fake_call(client, **kw):
+        calls.append(kw)
+        return {"parsed": queue.pop(0), "duration_ms": 10, "awake_ms": 10,
+                "input_tokens": 1, "output_tokens": 1, "model": "m"}
+
+    mod.call_claude = fake_call
+    sent = []
+    mod.send_email = lambda *a: sent.append(a) or {"id": "abc"}
+
+    saved_key = os.environ.get("ANTHROPIC_API_KEY")
+    saved_argv = sys.argv
+    os.environ["ANTHROPIC_API_KEY"] = "test-key"
+    sys.argv = ["send-review.py"]
+    err = io.StringIO()
+    code = None
+    try:
+        with redirect_stdout(io.StringIO()), redirect_stderr(err):
+            mod.main()
+    except SystemExit as e:
+        code = e.code
+    finally:
+        sys.argv = saved_argv
+        if saved_key is None:
+            os.environ.pop("ANTHROPIC_API_KEY", None)
+        else:
+            os.environ["ANTHROPIC_API_KEY"] = saved_key
+    return calls, sent, snaps.snapshots, err.getvalue(), code
+
+
+_GOOD = {"lead": "x", "today": [{"project": "alpha", "paragraphs": ["We shipped it."]}]}
+
+
+@test("main: a refused render asks the model once more, then sends the good one")
+def _():
+    calls, sent, snaps, err, code = _drive_main(
+        [{"lead": "x", "today": _BAD_TODAY}, _GOOD])
+    assert code in (None, 0), code
+    assert len(calls) == 2, len(calls)
+    assert len(sent) == 1, sent
+    assert "We shipped it." in sent[0][1], sent[0][1]
+    assert len(snaps) == 1, snaps
+    assert "attempt 1/2 refused" in err, err
+
+
+@test("main: two refused renders exit 1, send nothing, and log the whole payload")
+def _():
+    lead = "y" * 780 + "END-OF-LEAD-MARK"
+    bad = {"lead": lead, "today": _BAD_TODAY}
+    calls, sent, snaps, err, code = _drive_main([bad, bad])
+    assert code == 1, code
+    assert len(calls) == 2, len(calls)
+    assert not sent, "nothing should be sent"
+    assert not snaps, "no snapshot for a review that never rendered"
+    assert lead[-20:] in err, "the payload must be logged past character 500"
+
+
+@test("main: a review that renders the first time costs one model call")
+def _():
+    calls, sent, snaps, err, code = _drive_main([_GOOD])
+    assert code in (None, 0), code
+    assert len(calls) == 1, len(calls)
+    assert len(sent) == 1, sent
+    assert "refused" not in err, err
+
+
 @test("email_style.page escapes and declares the light scheme")
 def _():
     import email_style as es
