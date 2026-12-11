@@ -198,7 +198,13 @@ class PriceBook:
     def __init__(self, rows):
         by_model: dict[str, list[dict]] = {}
         for row in rows:
-            by_model.setdefault(row["model"], []).append(dict(row))
+            row = dict(row)
+            # Turso's HTTP API can hand numbers back as strings; a string
+            # price times a token count would repeat the string, not multiply.
+            for field in PRICE_FIELDS:
+                if row.get(field) is not None:
+                    row[field] = float(row[field])
+            by_model.setdefault(row["model"], []).append(row)
         for history in by_model.values():
             history.sort(key=lambda r: r["effective_date"])
         self._by_model = by_model

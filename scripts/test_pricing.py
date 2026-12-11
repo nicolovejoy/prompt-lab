@@ -230,6 +230,16 @@ def _():
     assert _close(usd, 46.75), usd
 
 
+@test("prices that arrive as strings (Turso) are read as numbers")
+def _():
+    book = PriceBook([_row("claude-opus-4-6", "1970-01-01", "500", "2500",
+                           read="50")])
+    usd = book.cost_usd("claude-opus-4-6", "2026-12-11", input_tokens=1_000_000,
+                        cache_read_tokens=1_000_000, cache_write_5m_tokens=0,
+                        cache_write_1h_tokens=0, output_tokens=1_000_000)
+    assert _close(usd, 30.50), usd
+
+
 @test("an unpriced model costs 0.0 and warns once")
 def _():
     book = PriceBook([_row("claude-opus-4-6", "1970-01-01", 500, 2500)])
