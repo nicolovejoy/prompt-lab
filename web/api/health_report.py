@@ -137,7 +137,7 @@ TARGETS = [
 # night is quiet and two is a breach — #45's stated bar was catching the review
 # email on night two rather than night sixty.
 #
-# The first five entries are shared with nightly_pipeline.collect_claims —
+# Every ARTIFACT_CHECKS entry is shared with nightly_pipeline.collect_claims —
 # see web/artifact_checks.py for why they must not drift into two lists.
 HEARTBEATS = ARTIFACT_CHECKS + [
     # Added 2026-08-02 after the archive wrote on Aug 1 and not Aug 2, and
@@ -948,8 +948,130 @@ def _check_unmapped_costs():
     return {"ok": True, "workspaces": workspaces}
 
 
+# A price change is reported on its own lab day and the two after it (Day 1
+# to Day 3), long enough to be seen and short enough not to nag.
+PRICE_CHANGE_DAYS = 3
+PRICE_CHECKS_SQL = (
+    "SELECT date, outcome, changes, unpriced, note FROM price_checks "
+    "ORDER BY date DESC LIMIT 30"
+)
+
+
+def _decode_str_list(value):
+    """`unpriced` arrives as JSON text: a list of model ids. Never raises;
+    anything that is not a non-empty string is dropped."""
+    try:
+        decoded = json.loads(value) if isinstance(value, str) else value
+    except ValueError:
+        return []
+    if not isinstance(decoded, list):
+        return []
+    return [v for v in decoded if isinstance(v, str) and v]
+
+
+def _check_prices():
+    """What the nightly pricing-page checks found, from Turso's price_checks.
+    Never raises.
+
+    ok is True or None (could not check). On True: `changes` holds each ok
+    check in the last PRICE_CHANGE_DAYS lab days that moved a price,
+    `unpriced` the model ids the newest ok check could not price, and `bad`
+    the newest check when it was not ok. The freshness of the newest ok row
+    is the "price check" heartbeat's job, so an empty table is not graded
+    here. Like the unmapped-spend check, a failed query must not read as
+    "nothing to report".
+
+    The 30-row window covers the change window many times over, and an ok
+    row older than it has already turned the heartbeat red.
+    """
+    today = lab_today()
+    try:
+        rows = turso_query(PRICE_CHECKS_SQL)
+    except Exception as e:
+        print(f"health_report: price checks unreadable: {e}"[:200])
+        return {"ok": None, "note": f"{type(e).__name__}"}
+    rows = [r for r in rows if r.get("date")]
+    out = {"ok": True, "changes": [], "unpriced": [], "unpriced_date": None,
+           "bad": None}
+    if rows and rows[0].get("outcome") != "ok":
+        newest = rows[0]
+        out["bad"] = {"date": str(newest["date"])[:10],
+                      "outcome": newest.get("outcome") or "no outcome",
+                      "note": newest.get("note") or ""}
+    ok_rows = [r for r in rows if r.get("outcome") == "ok"]
+    if ok_rows:
+        out["unpriced"] = _decode_str_list(ok_rows[0].get("unpriced"))
+        out["unpriced_date"] = str(ok_rows[0]["date"])[:10]
+    for r in ok_rows:
+        days = _days_between(r["date"], today)
+        if days is None or not 0 <= days < PRICE_CHANGE_DAYS:
+            continue
+        changes = _decode_json_column(r.get("changes"), [])
+        if changes:
+            out["changes"].append({"date": str(r["date"])[:10],
+                                   "changes": changes})
+    return out
+
+
+def _dollars(cents):
+    """Cents per MTok as dollars: 400.0 is $4, 12.5 is $0.125. Turso may hand
+    a number back as a string."""
+    try:
+        d = float(cents) / 100
+    except (TypeError, ValueError):
+        return str(cents)
+    return "$" + f"{d:.6f}".rstrip("0").rstrip(".")
+
+
+def _price_change_text(c):
+    field = str(c.get("field") or "?").removesuffix("_cents").replace("_", " ")
+    return (f"{c.get('model')} {field} "
+            f"{_dollars(c.get('old'))} → {_dollars(c.get('new'))}")
+
+
+def _price_problems(prices, today):
+    """Restate _check_prices as problem lines. The keys carry a date or a
+    model id so _mark_new remembers each one across days."""
+    out = []
+    if prices.get("ok") is None:
+        out.append({"key": "prices:unchecked", "severity": "unchecked",
+                    "text": f"could not check prices ({prices.get('note')})",
+                    "short": "prices unchecked", "age_days": None,
+                    "since": None})
+        return out
+    # A change and a bad check date themselves, so their Day N survives a
+    # lost memory, the way a bad night's does.
+    for ch in prices.get("changes") or []:
+        d = ch["date"]
+        since_day = _days_between(d, today)
+        out.append({"key": f"price-change:{d}", "severity": "stale",
+                    "text": f"prices changed {d}: "
+                            + ", ".join(_price_change_text(c)
+                                        for c in ch["changes"])
+                            + " per MTok",
+                    "short": "prices changed",
+                    "age_days": since_day + 1 if since_day is not None else None,
+                    "since": d})
+    for model in prices.get("unpriced") or []:
+        out.append({"key": f"unpriced:{model}", "severity": "stale",
+                    "text": f"no price for {model}: its spend computes as $0",
+                    "short": f"no price {model}", "age_days": None,
+                    "since": prices.get("unpriced_date")})
+    bad = prices.get("bad")
+    if bad:
+        d = bad["date"]
+        since_day = _days_between(d, today)
+        text = f"price check {d} {bad['outcome']}"
+        text += f": {bad['note']}" if bad["note"] else " (no note)"
+        out.append({"key": f"price-check:{d}", "severity": "stale",
+                    "text": text, "short": f"price check {bad['outcome']}",
+                    "age_days": since_day + 1 if since_day is not None else None,
+                    "since": d})
+    return out
+
+
 def _problems(results, heartbeats, nightly_run, uptime_rows,
-              unmapped_costs=None):
+              unmapped_costs=None, prices=None):
     """Everything the email should lead with, as a flat list of problems.
     Pure: grading was done by the _check_* functions; this only restates it."""
     today = lab_today()
@@ -1008,6 +1130,8 @@ def _problems(results, heartbeats, nightly_run, uptime_rows,
                                 "sync_to_turso.py",
                         "short": "unmapped API spend", "age_days": None,
                         "since": min(w["last"] for w in ws) or None})
+    if prices:
+        out.extend(_price_problems(prices, today))
     today_iso = today.isoformat()
     # stable sorts, least significant first: key, then since (newest first),
     # then severity
@@ -1315,11 +1439,13 @@ class handler(BaseHTTPRequestHandler):
             heartbeats = _check_heartbeats()
             nightly_run = _check_nightly_run(heartbeats)
             unmapped_costs = _check_unmapped_costs()
+            prices = _check_prices()
 
             if dry:
                 self._json({"targets": results, "heartbeats": heartbeats,
                             "nightly_run": nightly_run,
                             "unmapped_costs": unmapped_costs,
+                            "prices": prices,
                             "paused_until": paused_until,
                             "would_send": not paused})
                 return
@@ -1347,7 +1473,7 @@ class handler(BaseHTTPRequestHandler):
             prior = _get_problem_state()
             problems, new_state = _mark_new(
                 _problems(results, heartbeats, nightly_run, uptime_rows,
-                          unmapped_costs),
+                          unmapped_costs, prices),
                 prior, lab_today())
 
             pause_url = ("https://prompt-labs.org/api/health_report"
