@@ -119,6 +119,14 @@ def _():
     assert "WARN" not in buf.getvalue(), buf.getvalue()
 
 
+@test("_compute_usd: Opus 4.6 and 4.7 are priced at list, $5/M in and $25/M out")
+def _():
+    # 1M + 1M → $30. These rows were $15/$75 until 2026-12-11.
+    for model in ("claude-opus-4-6", "claude-opus-4-7"):
+        usd = _compute_usd(model, 1_000_000, 0, 0, 1_000_000)
+        assert abs(usd - 30.0) < 1e-9, f"{model}: got {usd}"
+
+
 @test("_compute_usd: older Sonnet models still resolve to the $3/M row")
 def _():
     # The 5.5 rows are appended after the existing ones, so the prefix

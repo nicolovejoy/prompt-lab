@@ -53,11 +53,9 @@ SONNET_55 = "claude-sonnet-5-5"
 PRICING = {
     HAIKU: {"input": 100, "output": 500},
     SONNET: {"input": 300, "output": 1500},
-    OPUS: {"input": 1500, "output": 7500},
-    # Opus 4.7 (1M context). Pricing currently mirrors 4.6 — verify in
-    # Anthropic Console pricing page if a discrepancy shows up in the
-    # dashboard's computed-vs-reported delta.
-    OPUS_47: {"input": 1500, "output": 7500},
+    # Both Opus 4.x rows are $5/$25; corrected 2026-12-11 from $15/$75.
+    OPUS: {"input": 500, "output": 2500},
+    OPUS_47: {"input": 500, "output": 2500},
     # Claude 5.5 family: $4/$20 and $2/$10 per million tokens (list price,
     # checked 2026-12-11). Seen in the usage pull from other projects' keys;
     # nothing in this repo calls them.
