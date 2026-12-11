@@ -56,13 +56,24 @@ def only_check(store) -> dict:
     return rows[0]
 
 
-def page_with(slug_display: str, *, input_price: str) -> str:
-    """The fixture with one model's base input price replaced."""
+def page_with(slug_display: str, *, input_price: str | None = None,
+              output_price: str | None = None) -> str:
+    """The fixture with one model's base input and/or output price replaced.
+
+    Only the first matching row, which is in the price table; later tables on
+    the page list the same models with other columns.
+    """
     lines = []
+    done = False
     for line in PAGE.splitlines():
-        if line.startswith(f"| {slug_display} ") or line.startswith(f"| {slug_display}|"):
+        if not done and line.startswith(f"| {slug_display} "):
+            done = True
             cells = line.split("|")
-            cells[2] = f" {input_price} / MTok "
+            # cells[0] is the empty text before the first pipe.
+            if input_price is not None:
+                cells[2] = f" {input_price} / MTok "
+            if output_price is not None:
+                cells[6] = f" {output_price} / MTok "
             line = "|".join(cells)
         lines.append(line)
     return "\n".join(lines)
@@ -227,6 +238,102 @@ def _():
                     "factor of 3")
 
 
+@test("guard: a move beyond a factor of 3 on output_cents is refused")
+def _():
+    # Opus 5.5 output $20 -> $70 (3.5x).
+    _assert_refused(make_store(), page_with("Claude Opus 5.5", output_price="$70"),
+                    "claude-opus-5-5 output_cents")
+
+
+@test("guard: a factor refusal's note names --allow-large-move")
+def _():
+    s = make_store()
+    check(s, page_with("Claude Opus 5.5", input_price="$1"))
+    assert only_check(s)["note"].endswith("--allow-large-move"), only_check(s)["note"]
+
+
+@test("--allow-large-move: a 4x move applies and records its changes")
+def _():
+    s = make_store()
+    code, _ = quiet(rp.run_check, s, page_with("Claude Opus 5.5", input_price="$1"),
+                    TODAY, allow_large_move=True)
+    assert code == 0
+    row = only_check(s)
+    assert row["outcome"] == "ok", row
+    assert row["changes"] == [{"model": "claude-opus-5-5", "field": "input_cents",
+                               "old": 400.0, "new": 100.0}], row["changes"]
+    assert prices(s)[("claude-opus-5-5", TODAY)]["input_cents"] == 100.0
+
+
+@test("--allow-large-move: the count and zero-price guards still refuse")
+def _():
+    s = make_store()
+    code, _ = quiet(rp.run_check, s, page_with("Claude Opus 5.5", input_price="$0"),
+                    TODAY, allow_large_move=True)
+    assert code == 1 and only_check(s)["outcome"] == "refused"
+    s = make_store()
+    short = "\n".join(line for line in PAGE.splitlines()
+                      if not line.startswith(("| Claude Opus", "| Claude Sonnet",
+                                                "| Claude Haiku")))
+    assert len(parse_pricing_page(short)) < 8
+    code, _ = quiet(rp.run_check, s, short, TODAY, allow_large_move=True)
+    assert code == 1 and only_check(s)["outcome"] == "refused"
+
+
+@test("main passes --allow-large-move through")
+def _():
+    s = make_store()
+    f = Path(rp.__file__).parent / "scripts" / "fixtures" / "pricing-page-2026-12-11.md"
+    code, _ = quiet(rp.main, ["--file", str(f), "--allow-large-move"], store=s)
+    assert code == 0
+    assert s.get_price_checks()[0]["outcome"] == "ok"
+
+
+@test("a moved price run twice the same day keeps its changes and one row dated today")
+def _():
+    s = make_store()
+    text = page_with("Claude Opus 5.5", input_price="$3")
+    assert check(s, text) == 0
+    assert check(s, text) == 0
+    row = only_check(s)
+    assert row["changes"] == [{"model": "claude-opus-5-5", "field": "input_cents",
+                               "old": 400.0, "new": 300.0}], row["changes"]
+    today_rows = [k for k in prices(s) if k[1] == TODAY]
+    assert today_rows == [("claude-opus-5-5", TODAY)], today_rows
+    assert prices(s)[("claude-opus-5-5", SEED_EFFECTIVE_DATE)]["input_cents"] == 400.0
+
+
+@test("a plain rerun after a hand-applied 4x move refuses but keeps the ok row")
+def _():
+    s = make_store()
+    text = page_with("Claude Opus 5.5", input_price="$1")
+    quiet(rp.run_check, s, text, TODAY, allow_large_move=True)
+    # The guard still compares with yesterday, so the plain rerun refuses; the
+    # day's ok row (with its changes) survives the refusal.
+    assert check(s, text) == 1
+    row = only_check(s)
+    assert row["outcome"] == "ok" and len(row["changes"]) == 1, row
+
+
+@test("a price that moves and moves back the same day is reset, with no change")
+def _():
+    s = make_store()
+    check(s, page_with("Claude Opus 5.5", input_price="$3"))
+    assert check(s) == 0
+    row = only_check(s)
+    assert row["changes"] == [], row["changes"]
+    assert prices(s)[("claude-opus-5-5", TODAY)]["input_cents"] == 400.0
+
+
+@test("insert and fill branches are no-ops on a same-day rerun")
+def _():
+    s = make_store()
+    check(s)
+    writes, changes = rp.plan_refresh(parse_pricing_page(PAGE),
+                                      s.get_model_prices(), TODAY)
+    assert writes == [] and changes == [], (writes, changes)
+
+
 @test("guard: exactly a factor of 3 is allowed")
 def _():
     s = make_store()
@@ -268,9 +375,10 @@ def _():
     _usage(s, "2026-12-01", "claude-haiku-4-5-20251001")  # priced
     _usage(s, "2026-12-01", "unknown")
     _usage(s, "2026-12-01", "")
-    _usage(s, "2026-10-01", "claude-old-1")  # outside 30 days
+    _usage(s, "2026-11-12", "claude-edge-1")  # 30th day back, today counted
+    _usage(s, "2026-11-11", "claude-old-1")  # 31 days back: outside
     assert check(s) == 0
-    assert only_check(s)["unpriced"] == ["claude-foo-9-20261101"]
+    assert only_check(s)["unpriced"] == ["claude-edge-1", "claude-foo-9-20261101"]
 
 
 @test("unpriced counts models inserted by this same check as priced")

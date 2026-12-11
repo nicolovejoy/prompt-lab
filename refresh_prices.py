@@ -14,10 +14,13 @@ Pacific lab day:
   a moved price gets a new row dated today, and the old row stays to price the
   days before. Exit 0.
 
-usage: refresh_prices.py [--dry-run] [--file PATH]
+usage: refresh_prices.py [--dry-run] [--file PATH] [--allow-large-move]
 
-  --dry-run    do everything except write; print what would be written
-  --file PATH  read the page from a file in place of the network
+  --dry-run           do everything except write; print what would be written
+  --file PATH         read the page from a file in place of the network
+  --allow-large-move  skip only the factor-of-3 guard, for a human who has
+                      read a refusal and confirmed the move on the page; the
+                      nightly never passes it
 """
 
 from __future__ import annotations
@@ -77,8 +80,17 @@ def _same(a: float, b: float) -> bool:
     return abs(float(a) - float(b)) < 1e-9
 
 
-def check_guards(parsed: dict, current_rows: list[dict], today: str) -> str | None:
-    """The reason to refuse this page, or None when it looks sane."""
+def _day_before(today: str) -> str:
+    return (date.fromisoformat(today) - timedelta(days=1)).isoformat()
+
+
+def check_guards(parsed: dict, current_rows: list[dict], today: str, *,
+                 allow_large_move: bool = False) -> str | None:
+    """The reason to refuse this page, or None when it looks sane.
+
+    The factor guard compares with the price in force the day before, the
+    same baseline plan_refresh uses, so a same-day rerun judges the same move.
+    """
     if len(parsed) < MIN_MODELS:
         return (f"only {len(parsed)} models parsed (need at least {MIN_MODELS}); "
                 "the page's table looks truncated or a different table matched")
@@ -86,9 +98,12 @@ def check_guards(parsed: dict, current_rows: list[dict], today: str) -> str | No
         for field in ("input_cents", "output_cents"):
             if not new[field] > 0:
                 return f"{slug} {field} is {new[field]}, not greater than 0"
+    if allow_large_move:
+        return None
     book = PriceBook(current_rows)
+    baseline = _day_before(today)
     for slug, new in parsed.items():
-        old = book.price_for(slug, today)
+        old = book.price_for(slug, baseline)
         if old is None:
             continue
         for field in ("input_cents", "output_cents"):
@@ -96,13 +111,21 @@ def check_guards(parsed: dict, current_rows: list[dict], today: str) -> str | No
             if before > 0 and (after / before > MAX_FACTOR
                                or before / after > MAX_FACTOR):
                 return (f"{slug} {field} would move {before:g} -> {after:g} "
-                        f"cents/MTok, more than a factor of {MAX_FACTOR:g}")
+                        f"cents/MTok, more than a factor of {MAX_FACTOR:g}; "
+                        "if the move is real, rerun by hand with "
+                        "--allow-large-move")
     return None
 
 
 def plan_refresh(parsed: dict, current_rows: list[dict],
                  today: str) -> tuple[list[dict], list[dict]]:
-    """The rows to upsert and the price changes, compared to today's prices.
+    """The rows to upsert and the price changes.
+
+    Changes are measured against the price in force the day BEFORE today, not
+    today: a second run on the same day (a manual rerun, a catch-up wake) then
+    finds the same move, rewrites the same row dated today and records the
+    same changes. Measured against today, the rerun would see its own new row,
+    find nothing, and its ok row would erase the day's only record of the move.
 
     Pure: reads nothing and writes nothing. Each write is a full
     `upsert_model_price` keyword set. A model in the table and absent from the
@@ -110,24 +133,39 @@ def plan_refresh(parsed: dict, current_rows: list[dict],
     about what it used to cost.
     """
     book = PriceBook(current_rows)
+    baseline = _day_before(today)
+    today_rows = {r["model"]: r for r in _float_rows(current_rows)
+                  if r["effective_date"] == today}
     writes: list[dict] = []
     changes: list[dict] = []
     for slug, new in parsed.items():
-        old = book.price_for(slug, today)
-        if old is None:
+        old = book.price_for(slug, baseline)
+        if old is None and slug not in today_rows:
             writes.append({"model": slug, "effective_date": SEED_EFFECTIVE_DATE,
                            **new, "source": "page"})
             continue
         # A cache price the page leaves out (None) is not a move: the page
         # said nothing, and the stored price or the multiplier still holds.
-        moved = [f for f in PRICE_FIELDS
-                 if old.get(f) is not None and new.get(f) is not None
-                 and not _same(old[f], new[f])]
+        moved = [] if old is None else [
+            f for f in PRICE_FIELDS
+            if old.get(f) is not None and new.get(f) is not None
+            and not _same(old[f], new[f])]
         if moved:
             writes.append({"model": slug, "effective_date": today, **new,
                            "source": "page"})
             changes.extend({"model": slug, "field": f, "old": float(old[f]),
                             "new": float(new[f])} for f in moved)
+            continue
+        if slug in today_rows:
+            # A row dated today that the page no longer supports (the price
+            # moved and moved back the same day, or no earlier row exists):
+            # bring it to the page's prices. There is no move to record.
+            row = today_rows[slug]
+            if any(new.get(f) is not None and (row.get(f) is None
+                                               or not _same(row[f], new[f]))
+                   for f in PRICE_FIELDS):
+                writes.append({"model": slug, "effective_date": today, **new,
+                               "source": "page"})
             continue
         fill = {f: new[f] for f in PRICE_FIELDS
                 if old.get(f) is None and new.get(f) is not None}
@@ -141,11 +179,24 @@ def plan_refresh(parsed: dict, current_rows: list[dict],
     return writes, changes
 
 
+def _float_rows(rows: list[dict]) -> list[dict]:
+    """Rows with prices as floats; Turso can return numbers as strings."""
+    out = []
+    for r in rows:
+        r = dict(r)
+        for f in PRICE_FIELDS:
+            if r.get(f) is not None:
+                r[f] = float(r[f])
+        out.append(r)
+    return out
+
+
 def find_unpriced(store, rows_after: list[dict], today: str) -> list[str]:
     """Raw model ids with recent spend and no price row for their family."""
     book = PriceBook(rows_after)
+    # Exactly UNPRICED_WINDOW_DAYS lab days, today included.
     since = (date.fromisoformat(today)
-             - timedelta(days=UNPRICED_WINDOW_DAYS)).isoformat()
+             - timedelta(days=UNPRICED_WINDOW_DAYS - 1)).isoformat()
     models = {r.get("model") or "" for r in store.get_api_usage(since=since)}
     return sorted(m for m in models
                   if m and m != "unknown" and not book.has_price(m))
@@ -159,7 +210,8 @@ def _record(store, today: str, outcome: str, *, dry_run: bool, **fields) -> None
                              outcome=outcome, **fields)
 
 
-def run_check(store, page_text: str, today: str, *, dry_run: bool = False) -> int:
+def run_check(store, page_text: str, today: str, *, dry_run: bool = False,
+              allow_large_move: bool = False) -> int:
     """Parse, guard, apply and record one check. Returns the exit code."""
     try:
         parsed = parse_pricing_page(page_text)
@@ -169,7 +221,8 @@ def run_check(store, page_text: str, today: str, *, dry_run: bool = False) -> in
         return 1
 
     current = store.get_model_prices()
-    reason = check_guards(parsed, current, today)
+    reason = check_guards(parsed, current, today,
+                          allow_large_move=allow_large_move)
     if reason:
         print(f"price check REFUSED: {reason}", file=sys.stderr)
         _record(store, today, "refused", dry_run=dry_run,
@@ -200,8 +253,8 @@ def run_check(store, page_text: str, today: str, *, dry_run: bool = False) -> in
     return 0
 
 
-def parse_argv(argv: list) -> tuple[bool, str | None] | int:
-    """(dry_run, file) to proceed, or an exit code to stop having run nothing.
+def parse_argv(argv: list) -> tuple[bool, str | None, bool] | int:
+    """(dry_run, file, allow_large_move) to proceed, or an exit code to stop having run nothing.
 
     An unknown argument refuses rather than being ignored: a typo must not
     turn into a live fetch and a write.
@@ -209,12 +262,14 @@ def parse_argv(argv: list) -> tuple[bool, str | None] | int:
     if argv in (["-h"], ["--help"]):
         print(USAGE, end="")
         return 0
-    dry_run, path = False, None
+    dry_run, path, allow_large_move = False, None, False
     rest = list(argv)
     while rest:
         arg = rest.pop(0)
         if arg == "--dry-run":
             dry_run = True
+        elif arg == "--allow-large-move":
+            allow_large_move = True
         elif arg == "--file" and rest:
             path = rest.pop(0)
         else:
@@ -222,7 +277,7 @@ def parse_argv(argv: list) -> tuple[bool, str | None] | int:
             print(f"\nerror: unrecognized arguments: {' '.join(argv)}\n"
                   "nothing was run.", file=sys.stderr)
             return 2
-    return dry_run, path
+    return dry_run, path, allow_large_move
 
 
 def main(argv: list | None = None, store=None) -> int:
@@ -234,7 +289,7 @@ def main(argv: list | None = None, store=None) -> int:
     parsed_args = parse_argv(sys.argv[1:] if argv is None else argv)
     if isinstance(parsed_args, int):
         return parsed_args
-    dry_run, path = parsed_args
+    dry_run, path, allow_large_move = parsed_args
 
     own_store = store is None
     if own_store:
@@ -254,7 +309,8 @@ def main(argv: list | None = None, store=None) -> int:
             _record(store, today, "failed", dry_run=dry_run,
                     note=f"fetch {source}: {type(e).__name__}: {e}")
             return 1
-        return run_check(store, text, today, dry_run=dry_run)
+        return run_check(store, text, today, dry_run=dry_run,
+                         allow_large_move=allow_large_move)
     finally:
         if own_store:
             store.close()
