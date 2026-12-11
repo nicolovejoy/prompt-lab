@@ -46,7 +46,7 @@ daily at 02:30) handles incremental pulls. Its first stage is the price check,
 ahead of the cost pull (see "Model prices" below).
 
 **The nightly run pulls AND syncs** (`nightly_pipeline.py`: `pull_api_costs.py`
-early, after the price check and the scrub, `sync_to_turso.py --days 7` as the unconditional last stage). This coupling is load-bearing: the pull writes
+early, after the price check and the scrub, and `sync_to_turso.py --days 7` as the unconditional last stage). This coupling is load-bearing: the pull writes
 only to local SQLite, but the cloud dashboard reads Turso. Before 2026-06-25 the
 agent ran the pull alone, so local ran ~a month ahead of Turso and the dashboard
 showed a stale, partially-`__unmapped__` snapshot while local was correct. If the
