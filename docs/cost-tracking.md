@@ -21,7 +21,7 @@ the Admin API, synced to Turso, rendered on each project's detail page.
   api_usage                api_costs                  claude_code_usage
   (per-model               (per-description           (per-actor activity
    tokens + computed        list-price USD,            + estimated costs;
-   USD via PRICING)         parsed dimensions)         currently empty —
+   USD via model_prices)    parsed dimensions)         currently empty —
                                                        see "Open" below)
        │                        │                            │
        └────────────────────────┴────────────────────────────┘
@@ -42,7 +42,8 @@ the Admin API, synced to Turso, rendered on each project's detail page.
 
 A fresh install or new machine needs all four steps. Once seeded, the nightly
 pipeline (`workflow/com.promptlab.nightly.plist` → `nightly_pipeline.py`,
-daily at 02:30) handles incremental pulls as its first stage.
+daily at 02:30) handles incremental pulls. Its first stage is the price check,
+then the cost pull (see "Model prices" below).
 
 **The nightly run pulls AND syncs** (`nightly_pipeline.py`: `pull_api_costs.py`
 first, `sync_to_turso.py --days 7` as the unconditional last stage). This coupling is load-bearing: the pull writes
@@ -90,18 +91,125 @@ for the "Syncing last 7 days" block, and compare local vs Turso
   reconcile against the Console invoice, subtract `claude_code_usage` rows
   where `customer_type='subscription'`.
 
-- **PRICING is manual.** `claude_api.py:PRICING` lists Haiku 4.5, Sonnet 4.6,
-  Opus 4.6, Opus 4.7, Opus 5.5, Sonnet 5.5, and Opus 4 and 4.1 (exact ids, at
-  the older $15/$75 price). New families need a manual entry; the pull script
-  warns once per process when it encounters an unknown model so the warning
-  surfaces in `pull_api_costs.log`. A `model` close to a known family is
-  matched via prefix fallback (`claude-sonnet-4-X` matches `claude-sonnet-4-6`'s
-  pricing) — fine for minor version bumps, not for new generations.
+- **Prices live in a table, and an unknown model computes as `$0`.** There is no
+  fallback to a sibling model's price, on purpose: a quiet wrong number is worse
+  than a loud zero. See "Model prices" below.
 
 - **`pulled_at` is insertion time, not data date.** `MIN(MAX(pulled_at))` is
   used for the auto-window; if a previous run partially failed, the table
   that didn't get written has an older `pulled_at` and the next run
   re-fetches the lagging window.
+
+## Model prices
+
+Prices are cents per million tokens (`$0.125 / MTok` is `12.5`), kept in two
+tables that exist locally and in Turso:
+
+- `model_prices` — PK (model, effective_date). `model` is a family slug: the
+  API model id lowercased with one trailing `-YYYYMMDD` or `-latest` removed, so
+  `claude-haiku-4-5-20251001` is `claude-haiku-4-5`. Columns: `input_cents`,
+  `output_cents`, `cache_write_5m_cents`, `cache_write_1h_cents`,
+  `cache_read_cents`, `source` (`seed` or `page`), `created_at`. The price in
+  force for a model on day D is its row with the greatest `effective_date <= D`,
+  so a change adds a row and the old row keeps pricing the days before it. A
+  NULL cache price falls back to a multiple of `input_cents`: 1.25 for a
+  5-minute write, 2.0 for a 1-hour write, 0.1 for a read.
+- `price_checks` — PK date (the Pacific lab day). One row per day's check:
+  `outcome` (`ok`, `refused` or `failed`), `models_seen`, `changes` (JSON list
+  of `{model, field, old, new}`), `unpriced` (JSON list of raw model ids) and
+  `note`. A same-day `ok` row is never overwritten by a `refused` or `failed`
+  one; anything else replaces.
+
+A fresh local store is seeded with the eight models the old hand-kept dict held,
+dated `1970-01-01` so they price all history. Turso is not seeded; it gets the
+rows through `sync_to_turso.py`. Code: `pricing.py` (parser, slug rule, price
+book) and `refresh_prices.py` (the check).
+
+**The nightly check.** `price-check` is the nightly's first stage, ahead of
+`cost-pull`, so that night's pull already prices with the new rates. It fetches
+https://platform.claude.com/docs/en/about-claude/pricing.md with stdlib
+`urllib` (30-second socket timeout) and reads the first markdown table whose
+header has `Model`, `Base input tokens` and `Output tokens`. Cache columns are
+found by header text, not position. In a price cell the first
+`$<number> / MTok` counts and `<sup>` footnotes are ignored. A page with no such
+table is a parse error.
+
+What it does with the parsed models, in order:
+
+1. **Guards.** Any of these writes a `refused` row with the reason in `note`,
+   changes no price and exits 1: fewer than 8 models parsed; an input or output
+   price not greater than 0; a model already in the table whose input or output
+   price would move by more than a factor of 3 in either direction.
+2. **Apply.** A model not in the table is inserted at `1970-01-01` with
+   `source = 'page'` and is not a change. A model whose input and output match
+   but whose stored cache prices are NULL has them filled in place. A model
+   where any of the five prices differs from a stored value gets a new row dated
+   today (Pacific) with all five page prices, and one `changes` entry per field
+   that moved. A model in the table and absent from the page is left alone.
+3. **Unpriced.** The distinct `model` values in `api_usage` over the last 30
+   days (today counts) whose family has no price row, skipping empty and
+   `unknown`. They go in the `ok` row's `unpriced` list.
+
+A fetch or parse error writes a `failed` row and exits 1. Neither a failed nor a
+refused check stops any other nightly stage; the night is recorded as partial and
+the cost pull prices with the table as it stood. The nightly's network gate
+probes `api.anthropic.com`, while this stage fetches `platform.claude.com`, so
+the gate can pass and the fetch still fail; the next night retries.
+
+Changes and the factor-of-3 guard are measured against the price in force the day
+before today, not today, so a rerun on the same day records the same changes
+instead of finding its own new row and erasing the record. One consequence: when
+a large move is applied by hand, a plain run later that same day (the nightly)
+still refuses it, and that night reads partial. The next day is clean.
+
+**Running it by hand.** A dry run does everything except write:
+
+```bash
+.venv/bin/python refresh_prices.py --dry-run
+```
+
+It fetches the live page and prints the rows it would write, the changes and the
+unpriced models. `--file PATH` reads the page from a file instead of the network;
+`scripts/fixtures/pricing-page-2026-12-11.md` is a checked-in copy. An argument it
+does not know is refused rather than ignored, so a typo cannot become a live
+write. After a `refused` row for a large move, read the page, and if the move is
+real rerun without `--dry-run` and with `--allow-large-move`. That flag skips only
+the factor-of-3 guard; the nightly never passes it.
+
+**What the health email says.** The `price check` heartbeat grades the newest
+`ok` row in `price_checks`, red after 3 days. It counts only `ok` rows, so a
+broken parser cannot read as fresh. Three more problem lines come from the same
+table:
+
+- `prices changed 2026-12-14: claude-opus-5-5 input $4 → $3 per MTok`, for each
+  `ok` check that moved a price, on its day and the two after.
+- `no price for claude-foo-9: its spend computes as $0`, one per model in the
+  newest `ok` row's `unpriced` list.
+- `price check 2026-12-14 refused: <note>` (or `failed`), when the newest row is
+  not `ok`.
+
+If Turso cannot be read the email says `could not check prices (<error name>)`,
+never silence.
+
+**How a row is priced.** `pull_api_costs.py` loads the table once per pull and
+prices each usage row at the price in force on its date: input at the input
+price, cache reads at the read price, 5-minute and 1-hour cache writes each at
+their own write price (the usage API reports the two write counts separately),
+output at the output price. `api_usage.cache_creation_tokens` stays the sum of
+the two write counts. `claude_api.estimate_cost_cents`, the per-call estimate
+`synthesizer.py` logs, uses the same lookup. A model with no row is `$0.0`, with
+one warning per process, and shows in the health email.
+
+**Stored rows are not recomputed.** A price change does not rewrite
+`cost_computed_usd` on rows already pulled, so computed-versus-reported steps on
+the day a price changes. To reprice history, re-pull the window with
+`pull_api_costs.py --start YYYY-MM-DD`.
+
+**Haiku 5.5 is approximated.** The page lists Haiku 5.5 twice, one row for
+prompts up to 100,000 tokens and one for prompts over it. Both slug to
+`claude-haiku-5-5`, and the first row wins, so usage over 100,000 tokens is
+priced at the lower tier. `api_usage` rows are daily totals per model, so they
+cannot be split by prompt size.
 
 ## Tables (canonical schema in `store/sqlite_store.py`)
 
@@ -147,10 +255,6 @@ All workspace → project mappings live in `scripts/seed_project_workspaces.py`.
   Claude Code subscription auth may still be tied to the individual account
   rather than the org. If/when it flows through, `claude_code_usage`
   populates automatically — no code change needed.
-
-- **PRICING refresh cadence.** No automation; refresh manually when a new
-  Claude family ships. The unknown-model WARN in `pull_api_costs.log` is the
-  signal.
 
 - **Drill-down filters.** `CostDetailPage` has model + token-type filters and
   a window selector. Future: per-day expandable rows showing which

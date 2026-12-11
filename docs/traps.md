@@ -63,6 +63,12 @@ Moved out of `CLAUDE.md` 2026-12-03 to cut what every session loads.
   failing URL** — that writes a fake outage into a permanent ratio, and the archive is never
   backfilled. Pick a target that returns a real 404 (`garm.prompt-labs.org` does):
   `https://prompt-labs.org/api/<anything>` returns **200** from the SPA catch-all.
+- **A model with no `model_prices` row computes as `$0`, and there is no sibling fallback, on
+  purpose.** The old prefix match priced an unknown `claude-sonnet-4-X` at its neighbour's rate
+  without a word, and two 5.5 models once sat at 0 for weeks. Now the cost pull and
+  `estimate_cost_cents` warn once per process, the nightly check lists the model in
+  `price_checks.unpriced`, and the health email names it. The fix is a price row, not a fallback
+  (2026-12-11).
 - **Turso returns `SUM()`/`COUNT()` aggregates as JSON strings** — an explicit `int()` coalesce
   is load-bearing, or chart math concatenates.
 - **UptimeRobot v2's `custom_uptime_ratio` is a string** (`"100.000-99.980-99.990"`, 1d-7d-30d)
