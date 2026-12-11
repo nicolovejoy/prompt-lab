@@ -2375,6 +2375,61 @@
       if (tabsFor(role).some(([v]) => v === view)) return view;
       return ['visitors', 'health', 'about'].includes(view) ? 'more' : null;
     }
+    // ---- Model prices (Costs page) ----
+    // An API model id as the price table keys it: lowercase, minus one
+    // trailing -YYYYMMDD or -latest. Mirrors pricing.family_slug.
+    function familySlug(id) {
+      return String(id || '').toLowerCase().replace(/-(\d{8}|latest)$/, '');
+    }
+    // Dollars per million tokens: whole dollars bare, otherwise at least two
+    // decimals and at most three ("$3", "$0.10", "$0.125").
+    function fmtPerMTok(n) {
+      n = Number(n);
+      if (!isFinite(n)) return '?';
+      if (Number.isInteger(n)) return '$' + n;
+      const s = n.toFixed(3);
+      return '$' + (s.endsWith('0') ? s.slice(0, -1) : s);
+    }
+    // One row per model with spend in the window, in the order given.
+    // `price` is null for a model the table does not hold, which is exactly
+    // the model whose computed cost reads $0.
+    function priceRows(modelIds, prices) {
+      const table = (prices && prices.models) || {};
+      const seen = new Set(), out = [];
+      for (const id of modelIds) {
+        if (!id || id === '_unknown_') continue;
+        const slug = familySlug(id);
+        if (seen.has(slug)) continue;
+        seen.add(slug);
+        out.push({ model: slug, price: table[slug] || null });
+      }
+      return out;
+    }
+    // The line under the price list. The check's maximum age is the health
+    // email's "price check" heartbeat (web/artifact_checks.py): 3 days.
+    // Anything but a recent successful check is a warning, and a table that
+    // could not be read is never described as current.
+    const PRICE_CHECK_MAX_DAYS = 3;
+    function priceStatus(prices) {
+      if (!prices || prices.ok !== true) {
+        return { warn: true, text: 'Could not read the price table.' };
+      }
+      const { last_ok: lastOk, last_check: last, today } = prices;
+      if (!lastOk) {
+        return { warn: true, text: 'These prices have never been checked against Anthropic’s pricing page.' };
+      }
+      const age = Math.round((Date.parse(today) - Date.parse(lastOk)) / 86400000);
+      if (last && last.outcome !== 'ok' && last.date > lastOk) {
+        return { warn: true, text: 'The ' + fmtShortDate(last.date) + ' price check ' +
+          (last.outcome === 'refused' ? 'was refused' : 'failed') +
+          '. Prices are as of ' + fmtShortDate(lastOk) + '.' };
+      }
+      if (!(age <= PRICE_CHECK_MAX_DAYS)) {
+        return { warn: true, text: 'Prices were last checked ' + fmtShortDate(lastOk) +
+          ', ' + age + ' days ago.' };
+      }
+      return { warn: false, text: 'Checked against Anthropic’s pricing page ' + fmtShortDate(lastOk) + '.' };
+    }
     // </pure>
 
     // ---- Costs Overview (all projects, over time) ----
@@ -2763,7 +2818,7 @@
         else { setData(null); setLoading(true); }
         const since = labDay(days);
         let alive = true;
-        api('/api/cost_overview?since=' + since)
+        api('/api/cost_overview?prices=1&since=' + since)
           .then(d => { costOverviewMemo.set(days, d); if (alive) { setData(d); setLoading(false); } })
           .catch(e => { if (alive && !cached) { setData({ error: e.message }); setLoading(false); } });
         return () => { alive = false; };
@@ -2893,6 +2948,48 @@
                   <span style="font-size: var(--fs-md); font-variant-numeric: tabular-nums; min-width: 64px; text-align: right">${fmtUsd(v)}</span>
                 </div>`)}
             </div>
+          </div>
+
+          ${data.prices !== undefined && html`<${ModelPrices} prices=${data.prices} modelIds=${models.map(e => e[0])} />`}
+        </div>`;
+    }
+
+    // What each model in the window costs per million tokens, and whether
+    // that table is current. `prices` is absent while the page shows the home
+    // tile's cached payload, which never asks for it; the caller hides the
+    // block until the page's own fetch lands.
+    function ModelPrices({ prices, modelIds }) {
+      const status = priceStatus(prices);
+      const rows = prices && prices.ok === true ? priceRows(modelIds, prices) : [];
+      const dim = 'font-size: var(--fs-sm); color: var(--text-secondary)';
+      return html`
+        <div style="margin-top: var(--sp-4)">
+          <div style="display: flex; align-items: baseline; gap: var(--sp-2); margin-bottom: var(--sp-2)">
+            <div style="font-size: var(--fs-body-sm); font-weight: 600; color: var(--text-secondary);
+                        font-family: 'SF Mono', ui-monospace, monospace; text-transform: uppercase">
+              Model prices
+            </div>
+            <div style=${dim}>per million tokens</div>
+          </div>
+          ${rows.map(({ model, price }) => html`
+            <div style="padding: 5px 0; border-bottom: 1px solid var(--border)">
+              <div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--sp-3)">
+                <span style="font-size: var(--fs-md); margin-right: auto">${model}</span>
+                ${price ? html`
+                  <span style="font-size: var(--fs-md); font-variant-numeric: tabular-nums">
+                    ${fmtPerMTok(price.input)} in · ${fmtPerMTok(price.output)} out · ${fmtPerMTok(price.cache_read)} cached
+                  </span>` : html`
+                  <span style="font-size: var(--fs-md); color: var(--yellow)">no price, so its computed cost reads $0</span>`}
+              </div>
+              ${price && price.since && html`
+                <div style=${dim}>
+                  since ${fmtShortDate(price.since)}${price.previous &&
+                    ' · was ' + fmtPerMTok(price.previous.input) + ' in, ' + fmtPerMTok(price.previous.output) + ' out'}
+                </div>`}
+            </div>`)}
+          <div style="font-size: var(--fs-sm); padding-top: 6px;
+                      color: ${status.warn ? 'var(--yellow)' : 'var(--text-secondary)'}">
+            ${status.text}
           </div>
         </div>`;
     }
