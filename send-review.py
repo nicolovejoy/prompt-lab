@@ -43,6 +43,7 @@ _PROJECTS = {
             },
         },
         "required": ["project", "paragraphs"],
+        "additionalProperties": False,
     },
 }
 
@@ -51,8 +52,12 @@ _PROJECTS = {
 # machine-voice mark.
 SITE = "https://prompt-labs.org"
 
+# strict makes the API validate the input against this schema. Without it the
+# model sent `today` as JSON text on 2026-11-16, 2026-12-03 and 2026-12-10;
+# _as_list stays as the fallback.
 REVIEW_TOOL = {
     "name": "generate_review",
+    "strict": True,
     "description": "Return the review's content: a short lead, then the sections, grouped by project.",
     "input_schema": {
         "type": "object",
@@ -69,8 +74,12 @@ REVIEW_TOOL = {
             "week": {**_PROJECTS, "description": "This Week section, weekly send only; empty otherwise"},
         },
         "required": ["lead", "today"],
+        "additionalProperties": False,
     },
 }
+
+# Model calls per send. A refused render costs a few cents to ask again.
+REVIEW_ATTEMPTS = 2
 
 
 def _as_list(value):
@@ -80,15 +89,25 @@ def _as_list(value):
     iterating that string yielded characters, every entry was dropped, and the
     night's email was refused as empty. Decode such a string; text that is not
     a JSON array is one item ("[Draft] shipped" stays a paragraph); anything
-    else that is not a list counts as empty."""
+    else that is not a list counts as empty. Control characters inside the
+    text are tolerated, and array-shaped text that still fails to decode logs
+    why."""
     if isinstance(value, str):
         text = value.strip()
         if not text:
             return []
         try:
-            decoded = json.loads(text) if text.startswith("[") else None
-        except ValueError:
+            # strict=False: a raw newline or tab inside a paragraph is legal
+            # here, because the outer decode already turned "\n" into one.
+            decoded = json.loads(text, strict=False) if text.startswith("[") else None
+        except ValueError as e:
             decoded = None
+            # Only array-shaped text reaches this line (objects and plain
+            # prose never enter json.loads). Say why it did not decode: on
+            # 2026-12-03 and 2026-12-10 the reason was lost.
+            if text[1:].lstrip().startswith("{"):
+                print(f"  _as_list: text that looks like a JSON array did not "
+                      f"decode ({e})", file=sys.stderr)
         return decoded if isinstance(decoded, list) else [text]
     return value if isinstance(value, list) else []
 
@@ -411,19 +430,26 @@ def main():
                                      weekly_rollups, is_weekly)
 
     client = get_client()
-    result = call_claude(client, model=SONNET, system=system, user_msg=user_msg,
-                         tool=REVIEW_TOOL, max_tokens=16384)
-
     activity_day = _activity(daily_summaries_1d)
     activity_week = _activity(weekly_summaries)
-    try:
-        subject, html, text = render_review(
-            result["parsed"], today_str, is_weekly, review_day=w["review_day"],
-            activity_day=activity_day, activity_week=activity_week)
-    except ValueError as e:
-        print(f"Error: {e}; nothing sent. Raw tool input: "
-              f"{json.dumps(result['parsed'])[:500]}", file=sys.stderr)
-        sys.exit(1)
+    for attempt in range(1, REVIEW_ATTEMPTS + 1):
+        result = call_claude(client, model=SONNET, system=system, user_msg=user_msg,
+                             tool=REVIEW_TOOL, max_tokens=16384)
+        try:
+            subject, html, text = render_review(
+                result["parsed"], today_str, is_weekly, review_day=w["review_day"],
+                activity_day=activity_day, activity_week=activity_week)
+            break
+        except ValueError as e:
+            # The whole payload, never a prefix: on 2026-12-03 and 2026-12-10
+            # the first 500 characters were kept and the broken part was not
+            # among them.
+            print(f"Review attempt {attempt}/{REVIEW_ATTEMPTS} refused: {e}. "
+                  f"Raw tool input: {json.dumps(result['parsed'])}", file=sys.stderr)
+            if attempt == REVIEW_ATTEMPTS:
+                print(f"Error: {e}; nothing sent.", file=sys.stderr)
+                sys.exit(1)
+            print("Asking the model again.", file=sys.stderr)
 
     print(f"Generated review in "
           f"{describe_elapsed(result['duration_ms']/1000, result['awake_ms']/1000)} "

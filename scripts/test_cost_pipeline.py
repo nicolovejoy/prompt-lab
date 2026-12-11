@@ -97,6 +97,58 @@ def _():
     assert stderr.count("claude-mystery-99") == 1, "warning should be once per process"
 
 
+@test("_compute_usd: claude-opus-5-5 is priced, without a WARN")
+def _():
+    # Opus 5.5: $4/M input, $20/M output. 1M + 1M → $24.
+    pull_api_costs._warned_unknown_models.clear()
+    buf = io.StringIO()
+    with redirect_stderr(buf):
+        usd = _compute_usd("claude-opus-5-5", 1_000_000, 0, 0, 1_000_000)
+    assert abs(usd - 24.0) < 1e-9, f"got {usd}"
+    assert "WARN" not in buf.getvalue(), buf.getvalue()
+
+
+@test("_compute_usd: claude-sonnet-5-5 is priced, without a WARN")
+def _():
+    # Sonnet 5.5: $2/M input, $10/M output. 1M + 1M → $12.
+    pull_api_costs._warned_unknown_models.clear()
+    buf = io.StringIO()
+    with redirect_stderr(buf):
+        usd = _compute_usd("claude-sonnet-5-5", 1_000_000, 0, 0, 1_000_000)
+    assert abs(usd - 12.0) < 1e-9, f"got {usd}"
+    assert "WARN" not in buf.getvalue(), buf.getvalue()
+
+
+@test("_compute_usd: Opus 4.6 and 4.7 are priced at list, $5/M in and $25/M out")
+def _():
+    # 1M + 1M → $30. These rows were $15/$75 until 2026-12-11.
+    for model in ("claude-opus-4-6", "claude-opus-4-7"):
+        usd = _compute_usd(model, 1_000_000, 0, 0, 1_000_000)
+        assert abs(usd - 30.0) < 1e-9, f"{model}: got {usd}"
+
+
+@test("_compute_usd: Opus 4 and 4.1 keep the $15/$75 list price")
+def _():
+    # 1M + 1M → $90. Exact keys: the prefix fallback would give these ids
+    # the 4.6 row.
+    for model in ("claude-opus-4-20250514", "claude-opus-4-1-20250805",
+                  "claude-opus-4-1"):
+        usd = _compute_usd(model, 1_000_000, 0, 0, 1_000_000)
+        assert abs(usd - 90.0) < 1e-9, f"{model}: got {usd}"
+    # Not an Opus 4/4.1 id: still falls back to the 4.6 row.
+    usd = _compute_usd("claude-opus-4-5-20251101", 1_000_000, 0, 0, 1_000_000)
+    assert abs(usd - 30.0) < 1e-9, f"got {usd}"
+
+
+@test("_compute_usd: older Sonnet models still resolve to the $3/M row")
+def _():
+    # The 5.5 rows are appended after the existing ones, so the prefix
+    # fallback must not have moved any model that resolved before.
+    for model in ("claude-sonnet-4-6", "claude-sonnet-4-20250514"):
+        usd = _compute_usd(model, 1_000_000, 0, 0, 0)
+        assert abs(usd - 3.0) < 1e-9, f"{model}: got {usd}"
+
+
 @test("_compute_usd: empty model returns 0.0")
 def _():
     assert _compute_usd("", 100, 0, 0, 100) == 0.0
