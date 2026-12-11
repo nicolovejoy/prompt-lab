@@ -1,5 +1,6 @@
 """Shared utilities for Prompt-Labs pipeline scripts."""
 
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
@@ -7,6 +8,8 @@ from pathlib import Path
 import httpx
 from anthropic import Anthropic, APIConnectionError, APITimeoutError, RateLimitError
 from dotenv import load_dotenv
+
+import pricing
 
 REPO_DIR = Path(__file__).resolve().parent
 
@@ -46,27 +49,10 @@ OPUS_47 = "claude-opus-4-7"
 OPUS_55 = "claude-opus-5-5"
 SONNET_55 = "claude-sonnet-5-5"
 
-# Pricing per million tokens (cents). Multiply tokens × value / 1_000_000
-# to get cents, then divide by 100 for dollars (see pull_api_costs._compute_usd).
-# Refresh when Anthropic releases a new model family; pull_api_costs warns
-# once per process when an unknown model is encountered.
-PRICING = {
-    HAIKU: {"input": 100, "output": 500},
-    SONNET: {"input": 300, "output": 1500},
-    # Both Opus 4.x rows are $5/$25; corrected 2026-12-11 from $15/$75.
-    OPUS: {"input": 500, "output": 2500},
-    OPUS_47: {"input": 500, "output": 2500},
-    # Claude 5.5 family: $4/$20 and $2/$10 per million tokens (list price,
-    # checked 2026-12-11). Seen in the usage pull from other projects' keys;
-    # nothing in this repo calls them.
-    OPUS_55: {"input": 400, "output": 2000},
-    SONNET_55: {"input": 200, "output": 1000},
-    # Opus 4 and 4.1 are $15/$75; exact keys, because the prefix fallback
-    # would otherwise give them the 4.6 row.
-    "claude-opus-4-20250514": {"input": 1500, "output": 7500},
-    "claude-opus-4-1-20250805": {"input": 1500, "output": 7500},
-    "claude-opus-4-1": {"input": 1500, "output": 7500},
-}
+# Prices live in the model_prices table (see pricing.py), refreshed nightly
+# from Anthropic's pricing page. Loaded on the first estimate, not at import,
+# so importing this module never opens a database.
+_price_book = None
 
 
 # A wall-clock second that the monotonic clock never saw is a second this
@@ -170,6 +156,24 @@ def call_claude(client: Anthropic, *, model: str, system: str, user_msg: str,
                 raise
 
 
+def _get_price_book():
+    global _price_book
+    if _price_book is None:
+        try:
+            _price_book = pricing.load_price_book()
+        except Exception as e:  # noqa: BLE001
+            # A log estimate is not worth failing a run over; the seed prices
+            # are the last known-good table.
+            print(f"  WARN: could not read model_prices ({type(e).__name__}: "
+                  f"{e}); estimating from the seed prices.", file=sys.stderr)
+            _price_book = pricing.PriceBook.from_seed()
+    return _price_book
+
+
 def estimate_cost_cents(model: str, input_tokens: int, output_tokens: int) -> float:
-    p = PRICING.get(model, PRICING[OPUS])
-    return (input_tokens * p["input"] + output_tokens * p["output"]) / 1_000_000
+    """Cents for one call at today's price. An unpriced model is 0.0, warned once."""
+    usd = _get_price_book().cost_usd(
+        model, None, input_tokens=input_tokens, cache_read_tokens=0,
+        cache_write_5m_tokens=0, cache_write_1h_tokens=0,
+        output_tokens=output_tokens)
+    return usd * 100.0

@@ -11,7 +11,8 @@ read it before reasoning about what is stored where or who can see it.
 
 - `workflow/`: commands, hooks, bin scripts, shell config, `statusline-command.sh`. Installed by copy to `~/.claude/`.
 - `store/`: `KnowledgeStore` ABC with SQLite (default) and Turso backends.
-- `nightly_pipeline.py`: the one launchd job. Runs cost pull, `synthesizer.py`, `sync_to_turso.py`, `send-review.py`, `generate-report.py` in order.
+- `nightly_pipeline.py`: the one launchd job. Runs price check, cost pull, `synthesizer.py`, `sync_to_turso.py`, `send-review.py`, `generate-report.py` in order.
+- `pricing.py`, `refresh_prices.py`: model prices (dated `model_prices` table) and the nightly pricing-page check. Detail: `docs/cost-tracking.md`.
 - `sync_to_turso.py`: pushes processed tables to Turso. Never raw prompts.
 - `send-review.py`, `generate-report.py`: read processed tables from Turso (`get_store("turso")`); snapshot writes stay local and sync.
 - `claude_api.py`: Claude API helpers and env loading (`.env`, then `.env.local`).

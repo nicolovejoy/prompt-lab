@@ -3190,6 +3190,13 @@ def _health_mod(up=True, hb="fresh", ur="ok", nr="ok", um="none"):
         # Match the write on INSERT, not on the table name: the "uptime archive"
         # heartbeat SELECTs from uptime_daily too, and conflating the two would
         # make the freshness read look like a write and return no rows.
+        # The price-check lines read price_checks with their own query (the
+        # "price check" heartbeat's max(date) read falls through to the
+        # freshness branch below). No rows: nothing to say. Their behaviour
+        # is tested in scripts/test_health_prices.py.
+        if sql == mod.PRICE_CHECKS_SQL:
+            mod._sql_kinds.append("prices")
+            return []
         if "__unmapped__" in sql:
             mod._sql_kinds.append("unmapped")
             mod._unmapped_queries.append((sql, args))
@@ -4107,9 +4114,13 @@ def _():
         h = invoke(mod, "/api/health_report",
                    {"authorization": "Bearer cron-secret"})
         subject = sent[0][0]
-        # The artifact names itself by its own heartbeat short ("review
-        # email <age>d"), not only through the run's publish problem.
-        assert re.search(r"review email \d+d", subject), subject
+        # An artifact names itself by its own heartbeat short ("<name>
+        # <age>d"), not only through the run's publish problem. Which one is
+        # an alphabetical tie-break among equally stale heartbeats, so any
+        # heartbeat name counts (review email fell to fourth once "price
+        # check" joined the list).
+        names = "|".join(re.escape(n) for n, _, _ in mod.HEARTBEATS)
+        assert re.search(rf"(?:{names}) \d+d", subject), subject
         keys = h.body["problems"]
         # Every stale heartbeat AND the run's own problems are counted.
         assert {f"heartbeat:{n}" for n, _, _ in mod.HEARTBEATS} <= set(keys), keys
@@ -4913,9 +4924,9 @@ def _():
         assert not sent
         assert mod._state_reads == [] and mod._state_writes == [], mod._sql_kinds
         # The #/health page's JSON shape: no problems key (unmapped_costs
-        # added for #51).
+        # added for #51, prices with the price-check lines).
         assert set(h.body) == {"targets", "heartbeats", "nightly_run",
-                               "unmapped_costs", "paused_until",
+                               "unmapped_costs", "prices", "paused_until",
                                "would_send"}, h.body
     finally:
         restore()

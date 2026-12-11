@@ -41,7 +41,8 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
-from claude_api import PRICING, load_env
+from claude_api import load_env
+from pricing import PriceBook, load_price_book
 from store import get_store
 
 ADMIN_BASE = "https://api.anthropic.com"
@@ -178,37 +179,21 @@ def _ws_id(value: str | None) -> str:
     return value if value else DEFAULT_WORKSPACE_SENTINEL
 
 
-_warned_unknown_models: set[str] = set()
+def _compute_usd(book: PriceBook, model: str, date: str, *, input_tokens: int,
+                 cache_read_tokens: int, cache_write_5m_tokens: int,
+                 cache_write_1h_tokens: int, output_tokens: int) -> float:
+    """USD for one usage row at the price in force on its date.
 
-
-def _compute_usd(model: str, input_tokens: int, cached_input_tokens: int,
-                 cache_creation_tokens: int, output_tokens: int) -> float:
-    """Approximate USD from tokens × PRICING. PRICING is in cents per million.
-
-    Cache reads and cache creation are billed differently in reality (cheaper
-    and pricier than uncached input respectively) but PRICING doesn't track
-    those. For the MVP we treat all input-side tokens as standard input;
-    drift vs cost_reported_usd will surface in the dashboard."""
-    if not model:
-        return 0.0
-    pricing = PRICING.get(model)
-    if not pricing:
-        for known, p in PRICING.items():
-            if model.startswith(known.rsplit("-", 1)[0]):
-                pricing = p
-                break
-    if not pricing:
-        if model not in _warned_unknown_models:
-            _warned_unknown_models.add(model)
-            print(f"  WARN: model {model!r} not in claude_api.PRICING and no "
-                  "prefix match; cost_computed_usd will be 0.0 for this model "
-                  "until PRICING is updated.", file=sys.stderr)
-        return 0.0
-    cents = (
-        (input_tokens + cached_input_tokens + cache_creation_tokens) * pricing["input"]
-        + output_tokens * pricing["output"]
-    ) / 1_000_000
-    return cents / 100.0
+    Each token kind is priced at its own rate: cache reads, 5-minute writes
+    and 1-hour writes all differ from uncached input. An unpriced model is
+    0.0 with one warning per process (see pricing.PriceBook.cost_usd);
+    there is no fallback to a sibling model's price."""
+    return book.cost_usd(
+        model, date, input_tokens=input_tokens,
+        cache_read_tokens=cache_read_tokens,
+        cache_write_5m_tokens=cache_write_5m_tokens,
+        cache_write_1h_tokens=cache_write_1h_tokens,
+        output_tokens=output_tokens)
 
 
 def _iso_day(d: datetime) -> str:
@@ -315,6 +300,8 @@ def main() -> None:
 
     store = get_store()
     store.migrate()
+    # Once per pull, not per row.
+    price_book = load_price_book(store)
 
     if start is None:
         start = _auto_window_start(store, end)
@@ -350,14 +337,17 @@ def main() -> None:
             input_tokens = int(row.get("uncached_input_tokens", 0) or 0)
             cached_input_tokens = int(row.get("cache_read_input_tokens", 0) or 0)
             cc = row.get("cache_creation") or {}
-            cache_creation_tokens = (
-                int(cc.get("ephemeral_1h_input_tokens", 0) or 0)
-                + int(cc.get("ephemeral_5m_input_tokens", 0) or 0)
-            )
+            write_1h = int(cc.get("ephemeral_1h_input_tokens", 0) or 0)
+            write_5m = int(cc.get("ephemeral_5m_input_tokens", 0) or 0)
+            # Stored as the sum; priced apart, since a 1-hour write costs more.
+            cache_creation_tokens = write_1h + write_5m
             output_tokens = int(row.get("output_tokens", 0) or 0)
             cost_computed_usd = _compute_usd(
-                model, input_tokens, cached_input_tokens,
-                cache_creation_tokens, output_tokens)
+                price_book, model, date, input_tokens=input_tokens,
+                cache_read_tokens=cached_input_tokens,
+                cache_write_5m_tokens=write_5m,
+                cache_write_1h_tokens=write_1h,
+                output_tokens=output_tokens)
             store.upsert_api_usage(
                 date=date, workspace_id=ws_id, project=project, model=model,
                 input_tokens=input_tokens,

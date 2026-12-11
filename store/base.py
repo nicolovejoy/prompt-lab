@@ -207,6 +207,46 @@ class KnowledgeStore(ABC):
                          started_after: str | None = None) -> list[dict]:
         """Runs newest first. `stages` and `claims` are decoded, or None."""
 
+    # ---- Model prices ----
+
+    @abstractmethod
+    def upsert_model_price(self, *, model: str, effective_date: str,
+                           input_cents: float, output_cents: float,
+                           cache_write_5m_cents: float | None = None,
+                           cache_write_1h_cents: float | None = None,
+                           cache_read_cents: float | None = None,
+                           source: str) -> None:
+        """Insert or replace one price row, keyed by (model, effective_date).
+
+        `model` is a family slug. Prices are cents per million tokens. A NULL
+        cache price means "not known": readers fall back to a multiplier of
+        `input_cents`. Sets `created_at` to now, UTC.
+        """
+
+    @abstractmethod
+    def get_model_prices(self) -> list[dict]:
+        """Every price row, ordered by model then effective_date."""
+
+    @abstractmethod
+    def upsert_price_check(self, *, date: str, checked_at: str, outcome: str,
+                           models_seen: int = 0,
+                           changes: list | None = None,
+                           unpriced: list | None = None,
+                           note: str | None = None) -> None:
+        """Write the price-check row for one lab day, keyed by date.
+
+        `changes` and `unpriced` are Python lists, stored as JSON text. A
+        same-day 'ok' row is never overwritten by a 'refused' or 'failed'
+        row, so a good check is not erased by a later bad re-run. Anything
+        else replaces.
+        """
+
+    @abstractmethod
+    def get_price_checks(self, *, since: str | None = None,
+                         limit: int = 30) -> list[dict]:
+        """Check rows newest first. `changes` and `unpriced` are decoded to
+        lists."""
+
     # ---- Project snapshots ----
 
     @abstractmethod

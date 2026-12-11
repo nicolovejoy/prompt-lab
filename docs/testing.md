@@ -18,6 +18,13 @@ the SQL because the pause lookup, the freshness lookups and the uptime upsert sh
 `turso_query` and must not be conflated — pause fails open, freshness fails loud, and
 the archive write must be separately observable.
 
+A test must never reach prices without pinning them. `claude_api.estimate_cost_cents`
+loads the price book from the default local store on first use, and `load_price_book()`
+with no store migrates that store, so a test that reaches either unpinned writes to the
+real history database. Pass an in-memory store (`SqliteKnowledgeStore(db_path=":memory:")`)
+or pin `claude_api._price_book = pricing.PriceBook.from_seed()` before the first call, as
+`scripts/test_lean_nightly.py` does.
+
 The dashboard is one file with no build step, so its logic cannot be imported by
 a test. Pure helpers live in `web/index.html` between `// <pure>` and
 `// </pure>`; `node scripts/test_frontend_pure.mjs` lifts that block out and

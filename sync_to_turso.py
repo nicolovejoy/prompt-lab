@@ -200,6 +200,33 @@ def recent_weekly_rollups(local, since):
         return rows
     return [r for r in rows if (r.get("created_at") or "")[:10] >= since]
 
+def recent_price_checks(local, since):
+    """Price-check rows dated on or after `since`, or all of them when `since`
+    is None. There is one row per lab day, so the store's default limit of 30
+    would cut a full sync short; the cap here is far above any real count."""
+    return local.get_price_checks(since=since, limit=100000)
+
+
+def push_model_price(remote, row):
+    remote.upsert_model_price(
+        model=row["model"], effective_date=row["effective_date"],
+        input_cents=row["input_cents"], output_cents=row["output_cents"],
+        cache_write_5m_cents=row.get("cache_write_5m_cents"),
+        cache_write_1h_cents=row.get("cache_write_1h_cents"),
+        cache_read_cents=row.get("cache_read_cents"),
+        source=row["source"],
+    )
+
+
+def push_price_check(remote, row):
+    remote.upsert_price_check(
+        date=row["date"], checked_at=row["checked_at"],
+        outcome=row["outcome"], models_seen=row.get("models_seen", 0) or 0,
+        changes=row.get("changes") or [], unpriced=row.get("unpriced") or [],
+        note=row.get("note"),
+    )
+
+
 def sync_table(local, remote, table_name, query_fn, upsert_fn, dry_run=False, chunk=100):
     """Sync rows from local to remote, batching writes via _execute_many.
 
@@ -440,6 +467,25 @@ def main():
             inference_geo=row.get("inference_geo"),
             cost_reported_usd=row.get("cost_reported_usd", 0.0) or 0.0,
         ),
+        dry_run,
+    )
+
+    # Model prices: every row on every run. The table is small, and a row's
+    # effective_date can sit far behind `since`: seed rows are dated
+    # 1970-01-01, and a cache-price fill rewrites an old row in place.
+    total += sync_table(
+        local, remote, "model_prices",
+        lambda s: s.get_model_prices(),
+        push_model_price,
+        dry_run,
+    )
+
+    # Price checks: the nightly's record of each pricing-page check, which
+    # the health email reads.
+    total += sync_table(
+        local, remote, "price_checks",
+        lambda s: recent_price_checks(s, since),
+        push_price_check,
         dry_run,
     )
 

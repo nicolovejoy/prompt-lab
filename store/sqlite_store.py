@@ -72,6 +72,20 @@ def _decode_run(row: dict) -> dict:
     return row
 
 
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _decode_price_check(row: dict) -> dict:
+    """JSON-decode a price_checks row's list columns in place.
+
+    Shared shape with the Turso store: `changes` and `unpriced` are lists.
+    """
+    for col in ("changes", "unpriced"):
+        row[col] = json.loads(row[col]) if row.get(col) else []
+    return row
+
+
 class SqliteKnowledgeStore(KnowledgeStore):
 
     def __init__(self, db_path: Path | str | None = None):
@@ -209,6 +223,29 @@ class SqliteKnowledgeStore(KnowledgeStore):
             );
             CREATE INDEX IF NOT EXISTS idx_nightly_runs_started
                 ON nightly_runs(started_at);
+
+            CREATE TABLE IF NOT EXISTS model_prices (
+                model TEXT NOT NULL,
+                effective_date TEXT NOT NULL,
+                input_cents REAL NOT NULL,
+                output_cents REAL NOT NULL,
+                cache_write_5m_cents REAL,
+                cache_write_1h_cents REAL,
+                cache_read_cents REAL,
+                source TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (model, effective_date)
+            );
+
+            CREATE TABLE IF NOT EXISTS price_checks (
+                date TEXT PRIMARY KEY,
+                checked_at TEXT NOT NULL,
+                outcome TEXT NOT NULL,
+                models_seen INTEGER NOT NULL DEFAULT 0,
+                changes TEXT NOT NULL DEFAULT '[]',
+                unpriced TEXT NOT NULL DEFAULT '[]',
+                note TEXT
+            );
 
             CREATE TABLE IF NOT EXISTS project_snapshots (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -404,7 +441,29 @@ class SqliteKnowledgeStore(KnowledgeStore):
                     file=sys.stderr,
                 )
 
+        self._seed_model_prices()
         self._conn.commit()
+
+    def _seed_model_prices(self) -> None:
+        """Fill an empty model_prices with the seed, dated to price all history.
+
+        Only an empty table: once the page check has written rows, the seed
+        must never overwrite or re-add them. Turso is not seeded; it gets
+        these rows through the sync leg.
+        """
+        if self._conn.execute("SELECT 1 FROM model_prices LIMIT 1").fetchone():
+            return
+        # Imported here so the store package does not depend on the repo-root
+        # module at import time.
+        from pricing import SEED_EFFECTIVE_DATE, SEED_PRICES
+        now = _utc_now_iso()
+        self._conn.executemany("""
+            INSERT INTO model_prices
+                (model, effective_date, input_cents, output_cents, source,
+                 created_at)
+            VALUES (?, ?, ?, ?, 'seed', ?)
+        """, [(slug, SEED_EFFECTIVE_DATE, p["input_cents"], p["output_cents"], now)
+              for slug, p in SEED_PRICES.items()])
 
     # Columns copied to the archive, per live table. The archive keeps the
     # prose, what produced it, and when — not the counts, which are cheap to
@@ -712,6 +771,61 @@ class SqliteKnowledgeStore(KnowledgeStore):
                "ORDER BY started_at DESC LIMIT ?")
         params.append(limit)
         return [_decode_run(dict(r))
+                for r in self._conn.execute(sql, params).fetchall()]
+
+    # ---- Model prices ----
+
+    def upsert_model_price(self, *, model, effective_date, input_cents,
+                           output_cents, cache_write_5m_cents=None,
+                           cache_write_1h_cents=None, cache_read_cents=None,
+                           source):
+        self._conn.execute("""
+            INSERT OR REPLACE INTO model_prices
+                (model, effective_date, input_cents, output_cents,
+                 cache_write_5m_cents, cache_write_1h_cents, cache_read_cents,
+                 source, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (model, effective_date, input_cents, output_cents,
+              cache_write_5m_cents, cache_write_1h_cents, cache_read_cents,
+              source, _utc_now_iso()))
+        self._conn.commit()
+
+    def get_model_prices(self):
+        rows = self._conn.execute(
+            "SELECT * FROM model_prices ORDER BY model, effective_date"
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def upsert_price_check(self, *, date, checked_at, outcome, models_seen=0,
+                           changes=None, unpriced=None, note=None):
+        # The WHERE on the conflict branch is the rule: a later refused or
+        # failed run must not erase the day's good check.
+        self._conn.execute("""
+            INSERT INTO price_checks
+                (date, checked_at, outcome, models_seen, changes, unpriced, note)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(date) DO UPDATE SET
+                checked_at = excluded.checked_at,
+                outcome = excluded.outcome,
+                models_seen = excluded.models_seen,
+                changes = excluded.changes,
+                unpriced = excluded.unpriced,
+                note = excluded.note
+            WHERE NOT (price_checks.outcome = 'ok'
+                       AND excluded.outcome IN ('refused', 'failed'))
+        """, (date, checked_at, outcome, models_seen,
+              json.dumps(changes or []), json.dumps(unpriced or []), note))
+        self._conn.commit()
+
+    def get_price_checks(self, *, since=None, limit=30):
+        clauses, params = ["1=1"], []
+        if since:
+            clauses.append("date >= ?")
+            params.append(since)
+        sql = (f"SELECT * FROM price_checks WHERE {' AND '.join(clauses)} "
+               "ORDER BY date DESC LIMIT ?")
+        params.append(limit)
+        return [_decode_price_check(dict(r))
                 for r in self._conn.execute(sql, params).fetchall()]
 
     # ---- Project snapshots ----

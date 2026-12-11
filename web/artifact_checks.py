@@ -46,4 +46,9 @@ ARTIFACT_CHECKS = [
     ("bi-monthly report",
      "SELECT max(date) AS d FROM review_snapshots "
      "WHERE review_type = 'monthly_report'", 20),
+    # Only an `ok` check counts: a refused or failed check writes its row
+    # too, and grading that row would read a broken parser as fresh. The
+    # refusal itself is a separate problem line in the health email.
+    ("price check",
+     "SELECT max(date) AS d FROM price_checks WHERE outcome = 'ok'", 3),
 ]
