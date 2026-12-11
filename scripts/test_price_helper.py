@@ -48,7 +48,12 @@ def _price(model, eff, inp, out, w5=None, w1=None, rd=None):
 
 def _load(prices, checks):
     def query(sql, args=None):
-        return prices if "model_prices" in sql else checks
+        if "model_prices" in sql:
+            return prices
+        if "max(date)" in sql:
+            ok = [c["date"] for c in checks if c["outcome"] == "ok"]
+            return [{"d": max(ok) if ok else None}]
+        return checks[:1]
     return price_helper.load_prices(query=query, today=TODAY)
 
 
@@ -97,6 +102,15 @@ def _():
     assert got["last_ok"] == "2026-12-10", got
     assert got["last_check"] == {"date": "2026-12-11", "outcome": "refused",
                                  "note": "only 3 models"}, got
+
+
+@test("last_ok has no window: an ok check far behind a run of failures still counts")
+def _():
+    checks = [{"date": "2026-12-11", "outcome": "failed", "note": "timeout"},
+              {"date": "2026-09-01", "outcome": "ok", "note": None}]
+    got = _load([], checks)
+    assert got["last_ok"] == "2026-09-01", got
+    assert got["last_check"]["outcome"] == "failed", got
 
 
 @test("a failed read is ok None, never an empty table")

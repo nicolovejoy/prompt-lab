@@ -166,7 +166,7 @@ still refuses it, and that night reads partial. The next day is clean.
 `prices` object built by `web/price_helper.py` from the two tables in Turso: the
 price in force today for each model (dollars per million tokens, cache fallbacks
 applied, plus the date and the old input and output prices when a change row is in
-force), the date of the newest `ok` check and the newest check of any outcome. The
+force), the date of the newest `ok` check (the heartbeat's query) and the newest check of any outcome. The
 page lists the models with spend in the window; a model with no row reads "no
 price". The line under the list is plain only when the newest `ok` check is at
 most 3 days old and no refused or failed check came after it. A read that fails

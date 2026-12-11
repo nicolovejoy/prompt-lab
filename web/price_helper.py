@@ -27,9 +27,12 @@ PRICES_SQL = (
     "cache_write_5m_cents, cache_write_1h_cents, cache_read_cents "
     "FROM model_prices ORDER BY model, effective_date"
 )
-CHECKS_SQL = (
-    "SELECT date, outcome, note FROM price_checks ORDER BY date DESC LIMIT 30"
+CHECK_SQL = (
+    "SELECT date, outcome, note FROM price_checks ORDER BY date DESC LIMIT 1"
 )
+# The heartbeat's own query (web/artifact_checks.py), so the page and the
+# health email grade the same row however long ago it was.
+LAST_OK_SQL = "SELECT max(date) AS d FROM price_checks WHERE outcome = 'ok'"
 
 
 def _num(value):
@@ -75,7 +78,7 @@ def _entry(row, previous):
 
 def load_prices(query=None, today=None):
     """{"ok": True, "today", "models": {slug: entry}, "last_ok", "last_check"}
-    or {"ok": None} when either table could not be read. Never raises.
+    or {"ok": None} when a table could not be read. Never raises.
 
     `last_ok` is the date of the newest check that read the page, or None.
     `last_check` is the newest check of any outcome, or None.
@@ -84,7 +87,8 @@ def load_prices(query=None, today=None):
     today = (today or lab_today()).isoformat()
     try:
         price_rows = query(PRICES_SQL)
-        check_rows = query(CHECKS_SQL)
+        check_rows = query(CHECK_SQL)
+        ok_rows = query(LAST_OK_SQL)
     except Exception as e:
         print(f"price_helper: prices unreadable: {type(e).__name__}"[:200])
         return {"ok": None}
@@ -112,7 +116,8 @@ def load_prices(query=None, today=None):
         last_check = {"date": str(c["date"])[:10],
                       "outcome": c.get("outcome") or "no outcome",
                       "note": c.get("note") or ""}
-    last_ok = next((str(c["date"])[:10] for c in checks
-                    if c.get("outcome") == "ok"), None)
+    last_ok = (ok_rows[0].get("d") if ok_rows else None) or None
+    if last_ok is not None:
+        last_ok = str(last_ok)[:10]
     return {"ok": True, "today": today, "models": models,
             "last_ok": last_ok, "last_check": last_check}

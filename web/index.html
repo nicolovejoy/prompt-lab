@@ -2820,7 +2820,13 @@
         let alive = true;
         api('/api/cost_overview?prices=1&since=' + since)
           .then(d => { costOverviewMemo.set(days, d); if (alive) { setData(d); setLoading(false); } })
-          .catch(e => { if (alive && !cached) { setData({ error: e.message }); setLoading(false); } });
+          .catch(e => {
+            if (!alive) return;
+            // The cached spend stays up, but a price verdict nobody could
+            // refresh must not keep reading as checked.
+            if (cached) setData({ ...cached, prices: { ok: null } });
+            else { setData({ error: e.message }); setLoading(false); }
+          });
         return () => { alive = false; };
       }, [days]);
 
