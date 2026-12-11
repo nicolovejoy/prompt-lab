@@ -61,6 +61,11 @@ PRICING = {
     # nothing in this repo calls them.
     OPUS_55: {"input": 400, "output": 2000},
     SONNET_55: {"input": 200, "output": 1000},
+    # Opus 4 and 4.1 are $15/$75; exact keys, because the prefix fallback
+    # would otherwise give them the 4.6 row.
+    "claude-opus-4-20250514": {"input": 1500, "output": 7500},
+    "claude-opus-4-1-20250805": {"input": 1500, "output": 7500},
+    "claude-opus-4-1": {"input": 1500, "output": 7500},
 }
 
 

@@ -127,6 +127,19 @@ def _():
         assert abs(usd - 30.0) < 1e-9, f"{model}: got {usd}"
 
 
+@test("_compute_usd: Opus 4 and 4.1 keep the $15/$75 list price")
+def _():
+    # 1M + 1M → $90. Exact keys: the prefix fallback would give these ids
+    # the 4.6 row.
+    for model in ("claude-opus-4-20250514", "claude-opus-4-1-20250805",
+                  "claude-opus-4-1"):
+        usd = _compute_usd(model, 1_000_000, 0, 0, 1_000_000)
+        assert abs(usd - 90.0) < 1e-9, f"{model}: got {usd}"
+    # Not an Opus 4/4.1 id: still falls back to the 4.6 row.
+    usd = _compute_usd("claude-opus-4-5-20251101", 1_000_000, 0, 0, 1_000_000)
+    assert abs(usd - 30.0) < 1e-9, f"got {usd}"
+
+
 @test("_compute_usd: older Sonnet models still resolve to the $3/M row")
 def _():
     # The 5.5 rows are appended after the existing ones, so the prefix

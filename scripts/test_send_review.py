@@ -795,6 +795,17 @@ def _():
     assert "did not decode" in err.getvalue(), err.getvalue()
 
 
+@test("_as_list: pretty-printed array text that fails to decode is logged too")
+def _():
+    mod = _load_send_review()
+    text = '[\n  {"project": "alpha", "paragraphs": ["cut off'
+    err = io.StringIO()
+    with redirect_stderr(err):
+        got = mod._as_list(text)
+    assert got == [text], got
+    assert "did not decode" in err.getvalue(), err.getvalue()
+
+
 @test("_as_list: a bracketed paragraph stays one item and says nothing")
 def _():
     mod = _load_send_review()

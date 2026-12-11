@@ -105,7 +105,7 @@ def _as_list(value):
             # Only array-shaped text reaches this line (objects and plain
             # prose never enter json.loads). Say why it did not decode: on
             # 2026-12-03 and 2026-12-10 the reason was lost.
-            if text.startswith("[{"):
+            if text[1:].lstrip().startswith("{"):
                 print(f"  _as_list: text that looks like a JSON array did not "
                       f"decode ({e})", file=sys.stderr)
         return decoded if isinstance(decoded, list) else [text]

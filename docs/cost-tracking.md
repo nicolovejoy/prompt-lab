@@ -91,7 +91,8 @@ for the "Syncing last 7 days" block, and compare local vs Turso
   where `customer_type='subscription'`.
 
 - **PRICING is manual.** `claude_api.py:PRICING` lists Haiku 4.5, Sonnet 4.6,
-  Opus 4.6, Opus 4.7, Opus 5.5, Sonnet 5.5. New families need a manual entry; the pull script
+  Opus 4.6, Opus 4.7, Opus 5.5, Sonnet 5.5, and Opus 4 and 4.1 (exact ids, at
+  the older $15/$75 price). New families need a manual entry; the pull script
   warns once per process when it encounters an unknown model so the warning
   surfaces in `pull_api_costs.log`. A `model` close to a known family is
   matched via prefix fallback (`claude-sonnet-4-X` matches `claude-sonnet-4-6`'s
