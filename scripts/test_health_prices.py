@@ -129,6 +129,45 @@ def _():
     assert s._conn.execute(sql).fetchone()["d"] == "2026-12-09"
 
 
+# --- a bad night recovered by a later price check ---------------------------
+
+def _bad_price_night(lab_date):
+    """A nightly_runs row whose only failed stage is price-check. A refused
+    check exits 1, so it reaches the run record as `failed` too."""
+    stages = [{"name": "price-check", "outcome": "failed"},
+              {"name": "cost-pull", "outcome": "ok"}]
+    return {"run_id": "r1", "host": "laptop", "lab_date": lab_date,
+            "status": "partial", "stages": json.dumps(stages)}
+
+
+def _price_heartbeat(last, ok=True):
+    return [{"name": "price check", "ok": ok, "last": last}]
+
+
+@test("recovered: a failed price-check night with a newer ok check is recovered")
+def _():
+    mod = _mod()
+    bad, recovered = mod._build_recent_bad([_bad_price_night(_day(3))],
+                                           _price_heartbeat(_day(1)))
+    assert bad == [], bad
+    assert len(recovered) == 1, recovered
+    assert recovered[0]["note"] == (
+        f"price-check: failed → price check landed {_day(1)}"), recovered
+
+
+@test("recovered: a stale price check heartbeat leaves the night bad")
+def _():
+    mod = _mod()
+    night = _bad_price_night(_day(3))
+    # Stale: the heartbeat grades not-ok, so it vouches for nothing.
+    bad, recovered = mod._build_recent_bad([night],
+                                           _price_heartbeat(_day(1), ok=False))
+    assert recovered == [] and len(bad) == 1, (bad, recovered)
+    # Fresh but not newer than the bad night: proves nothing either.
+    bad, recovered = mod._build_recent_bad([night], _price_heartbeat(_day(3)))
+    assert recovered == [] and len(bad) == 1, (bad, recovered)
+
+
 # --- price change ------------------------------------------------------------
 
 @test("price change today: one line, key price-change:<date>, dollars per MTok")

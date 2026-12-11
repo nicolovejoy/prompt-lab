@@ -374,6 +374,8 @@ STAGE_ARTIFACT = {
     "synthesizer": "synthesizer",
     "review": "review email",
     "report": "bi-monthly report",
+    # The heartbeat counts only `ok` checks, so a refused check never vouches.
+    "price-check": "price check",
 }
 
 # Failures whose `name: outcome` tells a reader nothing. `network` is the
