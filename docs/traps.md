@@ -68,7 +68,7 @@ Moved out of `CLAUDE.md` 2026-12-03 to cut what every session loads.
   without a word, and two 5.5 models once sat at 0 for weeks. Now the cost pull and
   `estimate_cost_cents` warn once per process, the nightly check lists the model in
   `price_checks.unpriced`, and the health email names it. The fix is a price row, not a fallback
-  (2026-12-11).
+  (2026-12-11); how to add one by hand: "Adding a price by hand" in `docs/cost-tracking.md`.
 - **Turso returns `SUM()`/`COUNT()` aggregates as JSON strings** — an explicit `int()` coalesce
   is load-bearing, or chart math concatenates.
 - **UptimeRobot v2's `custom_uptime_ratio` is a string** (`"100.000-99.980-99.990"`, 1d-7d-30d)

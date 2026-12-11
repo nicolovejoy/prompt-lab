@@ -43,10 +43,10 @@ the Admin API, synced to Turso, rendered on each project's detail page.
 A fresh install or new machine needs all four steps. Once seeded, the nightly
 pipeline (`workflow/com.promptlab.nightly.plist` → `nightly_pipeline.py`,
 daily at 02:30) handles incremental pulls. Its first stage is the price check,
-then the cost pull (see "Model prices" below).
+ahead of the cost pull (see "Model prices" below).
 
 **The nightly run pulls AND syncs** (`nightly_pipeline.py`: `pull_api_costs.py`
-first, `sync_to_turso.py --days 7` as the unconditional last stage). This coupling is load-bearing: the pull writes
+early, after the price check and the scrub, `sync_to_turso.py --days 7` as the unconditional last stage). This coupling is load-bearing: the pull writes
 only to local SQLite, but the cloud dashboard reads Turso. Before 2026-06-25 the
 agent ran the pull alone, so local ran ~a month ahead of Turso and the dashboard
 showed a stale, partially-`__unmapped__` snapshot while local was correct. If the
@@ -109,7 +109,7 @@ tables that exist locally and in Turso:
   API model id lowercased with one trailing `-YYYYMMDD` or `-latest` removed, so
   `claude-haiku-4-5-20251001` is `claude-haiku-4-5`. Columns: `input_cents`,
   `output_cents`, `cache_write_5m_cents`, `cache_write_1h_cents`,
-  `cache_read_cents`, `source` (`seed` or `page`), `created_at`. The price in
+  `cache_read_cents`, `source` (`seed`, `page` or `manual`), `created_at`. The price in
   force for a model on day D is its row with the greatest `effective_date <= D`,
   so a change adds a row and the old row keeps pricing the days before it. A
   NULL cache price falls back to a multiple of `input_cents`: 1.25 for a
@@ -144,7 +144,7 @@ What it does with the parsed models, in order:
    `source = 'page'` and is not a change. A model whose input and output match
    but whose stored cache prices are NULL has them filled in place. A model
    where any of the five prices differs from a stored value gets a new row dated
-   today (Pacific) with all five page prices, and one `changes` entry per field
+   today (Pacific) with the page's prices, and one `changes` entry per field
    that moved. A model in the table and absent from the page is left alone.
 3. **Unpriced.** The distinct `model` values in `api_usage` over the last 30
    days (today counts) whose family has no price row, skipping empty and
@@ -162,7 +162,9 @@ instead of finding its own new row and erasing the record. One consequence: when
 a large move is applied by hand, a plain run later that same day (the nightly)
 still refuses it, and that night reads partial. The next day is clean.
 
-**Running it by hand.** A dry run does everything except write:
+**Running it by hand.** A dry run writes nothing, though it still opens and
+migrates the local store, which creates the tables and seeds an empty
+`model_prices`:
 
 ```bash
 .venv/bin/python refresh_prices.py --dry-run
@@ -177,7 +179,7 @@ real rerun without `--dry-run` and with `--allow-large-move`. That flag skips on
 the factor-of-3 guard; the nightly never passes it.
 
 **What the health email says.** The `price check` heartbeat grades the newest
-`ok` row in `price_checks`, red after 3 days. It counts only `ok` rows, so a
+`ok` row in `price_checks`, red once that row is 3 days old. It counts only `ok` rows, so a
 broken parser cannot read as fresh. Three more problem lines come from the same
 table:
 
@@ -210,6 +212,22 @@ prompts up to 100,000 tokens and one for prompts over it. Both slug to
 `claude-haiku-5-5`, and the first row wins, so usage over 100,000 tokens is
 priced at the lower tier. `api_usage` rows are daily totals per model, so they
 cannot be split by prompt size.
+
+**Adding a price by hand.** Some models never get a row from the page: a retired
+model the page has dropped, or an API id whose family slug matches no display
+name on the page. When the email says `no price for X` and the nightly check
+cannot fill it, add a row with `source = 'manual'`. Give the family slug as
+`model`, prices in cents per million tokens, and an `effective_date` of
+`1970-01-01` when the price holds for all history (otherwise the first day it
+applies). A cache price left out falls back to its multiple of `input_cents`.
+Run from the repo root, with the model and prices changed to the real ones:
+
+```bash
+.venv/bin/python -c "from store import get_store; s = get_store('sqlite'); s.migrate(); s.upsert_model_price(model='claude-foo-9', effective_date='1970-01-01', input_cents=300.0, output_cents=1500.0, source='manual'); s.close()"
+```
+
+A normal `sync_to_turso.py` run, or the next nightly, then carries the row to
+Turso.
 
 ## Tables (canonical schema in `store/sqlite_store.py`)
 
