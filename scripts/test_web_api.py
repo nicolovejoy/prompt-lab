@@ -4114,9 +4114,13 @@ def _():
         h = invoke(mod, "/api/health_report",
                    {"authorization": "Bearer cron-secret"})
         subject = sent[0][0]
-        # The artifact names itself by its own heartbeat short ("review
-        # email <age>d"), not only through the run's publish problem.
-        assert re.search(r"review email \d+d", subject), subject
+        # An artifact names itself by its own heartbeat short ("<name>
+        # <age>d"), not only through the run's publish problem. Which one is
+        # an alphabetical tie-break among equally stale heartbeats, so any
+        # heartbeat name counts (review email fell to fourth once "price
+        # check" joined the list).
+        names = "|".join(re.escape(n) for n, _, _ in mod.HEARTBEATS)
+        assert re.search(rf"(?:{names}) \d+d", subject), subject
         keys = h.body["problems"]
         # Every stale heartbeat AND the run's own problems are counted.
         assert {f"heartbeat:{n}" for n, _, _ in mod.HEARTBEATS} <= set(keys), keys
