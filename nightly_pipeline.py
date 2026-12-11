@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""One nightly run, in dependency order: scrub -> cost pull -> synthesizer ->
-sync-summaries -> review -> report (when due) -> publish. Replaces four
-racing LaunchAgents (nightly-pipeline-plan step 2).
+"""One nightly run, in dependency order: price check -> scrub -> cost pull ->
+synthesizer -> sync-summaries -> review -> report (when due) -> publish.
+Replaces four racing LaunchAgents (nightly-pipeline-plan step 2).
 
 Why one process instead of four schedules: launchd coalesces missed
 StartCalendarIntervals onto one wake, so agents scheduled 45 minutes apart
@@ -45,6 +45,12 @@ scripts/close_stale_sessions.py). It is local housekeeping: nothing depends on
 it, so a failure is recorded as a partial night and skips no other stage. It
 is a stage here rather than a weekly LaunchAgent because a plist is one more
 thing that can stop silently; the week lives in its --recent-hours.
+
+price-check (refresh_prices.py) reads Anthropic's pricing page into
+model_prices. It runs first so that night's cost pull prices with the new
+rates. Nothing needs it: when the page is down or refused, the pull prices
+with the table as it stood, and the failure shows as a partial night and in
+the price_checks row the health email reads.
 """
 
 from __future__ import annotations
@@ -129,6 +135,7 @@ def _report_due_from_store() -> tuple[bool, str]:
 
 def build_stages(py: str = sys.executable) -> list[Stage]:
     return [
+        Stage("price-check", [py, "refresh_prices.py"], timeout=120),
         Stage("scrub", [py, "scripts/close_stale_sessions.py", "--execute",
                         "--recent-hours", "168"], timeout=300),
         Stage("cost-pull", [py, "pull_api_costs.py"], timeout=900),
@@ -414,13 +421,14 @@ def _finish_run(store, *, run_id, host, started_at, lab_date, results,
 
 USAGE = """usage: nightly_pipeline.py
 
-Runs the whole night in dependency order: scrub -> cost pull -> synthesizer ->
-sync-summaries -> review -> report (when due) -> publish. Takes no options —
-what runs is decided by the data (the report is artifact-keyed), not by
-flags.
+Runs the whole night in dependency order: price check -> scrub -> cost pull ->
+synthesizer -> sync-summaries -> review -> report (when due) -> publish.
+Takes no options — what runs is decided by the data (the report is
+artifact-keyed), not by flags.
 
-THIS IS NOT A DRY RUN. It closes stale session rows, sends the review email,
-writes review_snapshots, records the run in nightly_runs and pushes to Turso. There is deliberately no
+THIS IS NOT A DRY RUN. It fetches the pricing page and updates model_prices,
+closes stale session rows, sends the review email, writes review_snapshots,
+records the run in nightly_runs and pushes to Turso. There is deliberately no
 --dry-run: each stage script has its own, and the thing worth testing here is
 the ordering, which scripts/test_nightly_pipeline.py covers with real
 subprocesses.

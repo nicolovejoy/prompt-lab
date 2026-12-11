@@ -156,9 +156,14 @@ def _():
 def _():
     stages = np.build_stages("python")
     names = [s.name for s in stages]
-    assert names == ["scrub", "cost-pull", "synthesizer", "sync-summaries", "review",
-                      "report", "publish"], names
+    assert names == ["price-check", "scrub", "cost-pull", "synthesizer",
+                     "sync-summaries", "review", "report", "publish"], names
     by = {s.name: s for s in stages}
+    assert by["price-check"].argv[1:] == ["refresh_prices.py"], by["price-check"].argv
+    assert by["price-check"].timeout == 120
+    assert not by["price-check"].needs and by["price-check"].condition is None
+    assert not any("price-check" in s.needs for s in stages), \
+        "a failed price check must never gate the night's real work"
     assert by["scrub"].argv[1:] == ["scripts/close_stale_sessions.py", "--execute",
                                     "--recent-hours", "168"], by["scrub"].argv
     assert not by["scrub"].needs
@@ -184,6 +189,7 @@ def _():
     with tempfile.TemporaryDirectory() as d:
         stages = np.build_stages("python")
         by = {s.name: s for s in stages}
+        by["price-check"].argv = touch_stage("price-check", d).argv
         by["scrub"].argv = touch_stage("scrub", d).argv
         by["cost-pull"].argv = touch_stage("cost-pull", d).argv
         by["synthesizer"].argv = touch_stage("synthesizer", d).argv
@@ -198,8 +204,8 @@ def _():
         assert results["review"].outcome == "skipped", results["review"]
         assert results["report"].outcome == "skipped", results["report"]
         assert results["publish"].outcome == "ok", results["publish"]
-        assert order_in(d) == ["scrub", "cost-pull", "synthesizer", "sync-summaries",
-                               "publish"], order_in(d)
+        assert order_in(d) == ["price-check", "scrub", "cost-pull", "synthesizer",
+                               "sync-summaries", "publish"], order_in(d)
 
 
 @test("build_stages: a failed scrub is recorded and costs the night nothing else")
@@ -216,6 +222,26 @@ def _():
         by = {r.name: r for r in results}
         assert by["scrub"].outcome == "failed", by["scrub"]
         assert [r.name for r in results if not r.ok] == ["scrub"], results
+        assert np.overall_status(results) == "partial"
+        assert order_in(d) == [s.name for s in stages], order_in(d)
+
+
+@test("build_stages: a failed price-check is recorded and does not stop cost-pull")
+def _():
+    """The price check runs first so the pull uses fresh prices, but the pull
+    must still run on yesterday's prices when the page is down or refused."""
+    with tempfile.TemporaryDirectory() as d:
+        stages = np.build_stages("python")
+        for s in stages:
+            s.argv = touch_stage(s.name, d,
+                                 exit_code=1 if s.name == "price-check" else 0).argv
+            s.condition = None
+
+        results = np.run_pipeline(stages, cwd=Path(d))
+        by = {r.name: r for r in results}
+        assert by["price-check"].outcome == "failed", by["price-check"]
+        assert by["cost-pull"].outcome == "ok", by["cost-pull"]
+        assert [r.name for r in results if not r.ok] == ["price-check"], results
         assert np.overall_status(results) == "partial"
         assert order_in(d) == [s.name for s in stages], order_in(d)
 
