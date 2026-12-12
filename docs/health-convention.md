@@ -28,8 +28,8 @@ Thresholds are **days, not hours** — every artifact is date-granular, so hours
 | declared | artifact | stale at |
 | --- | --- | --- |
 | review email | `review_snapshots` (daily/weekly rows) | 2d |
-| synthesizer | `daily_summaries` | 2d |
-| weekly rollups | `weekly_rollups` | 10d |
+| synthesizer | `daily_summaries`: a day with no prompts writes no row, so 2 days old is healthy after one quiet day | 3d |
+| weekly rollups | `weekly_rollups`, keyed on `week_start`, which is 14 days old at its healthy peak | 15d |
 | cost pull + sync | `api_costs` — Anthropic reports a day late, so yesterday is healthy | 3d |
 | bi-monthly report | `review_snapshots` (monthly rows) | 20d |
 
