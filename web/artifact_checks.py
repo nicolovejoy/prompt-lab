@@ -33,7 +33,11 @@ ARTIFACT_CHECKS = [
      "SELECT max(date) AS d FROM review_snapshots "
      "WHERE review_type IN ('daily_email', 'weekly_email') "
      "AND sent_id IS NOT NULL", 2),
-    ("synthesizer", "SELECT max(date) AS d FROM daily_summaries", 2),
+    # A day with no prompts writes no summary, so one quiet day makes the
+    # newest row 2 days old on a healthy pipeline (read STALE 2026-12-11
+    # after an empty 2026-12-10). 3 rides out one quiet day; two in a row
+    # still alarm.
+    ("synthesizer", "SELECT max(date) AS d FROM daily_summaries", 3),
     # max(week_start), not the write date: week W is rolled up by the nightly
     # after its Sunday (W+8), so a healthy newest week_start peaks at 14 days
     # old the Sunday before W+7 lands. 10 alarmed every Thu-Sun; 15 is the

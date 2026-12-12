@@ -3728,8 +3728,11 @@ def _():
     Nightly jobs must tolerate one miss (#45's bar is catching night two)."""
     mod, _ = _health_mod()
     by_name = {n: d for n, _, d in mod.HEARTBEATS}
-    for nightly in ("review email", "synthesizer"):
-        assert by_name[nightly] == 2, f"{nightly}: {by_name[nightly]}"
+    assert by_name["review email"] == 2, by_name
+    # A day with no prompts writes no summary, so a healthy newest row is 2
+    # days old after one quiet day. ok is age < max: 3 rides that out and
+    # still goes red on the second missed night (age 3).
+    assert by_name["synthesizer"] == 3, by_name
     # Anthropic reports a day late, so yesterday is the healthy newest row.
     assert by_name["cost pull + sync"] >= 3, by_name
     # 1st & 16th → gaps of ~16 days.
