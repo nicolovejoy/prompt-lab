@@ -162,6 +162,17 @@ instead of finding its own new row and erasing the record. One consequence: when
 a large move is applied by hand, a plain run later that same day (the nightly)
 still refuses it, and that night reads partial. The next day is clean.
 
+**On the dashboard.** The Costs page asks `/api/cost_overview?prices=1`, which adds a
+`prices` object built by `web/price_helper.py` from the two tables in Turso: the
+price in force today for each model (dollars per million tokens, cache fallbacks
+applied, plus the date and the old input and output prices when a change row is in
+force), the date of the newest `ok` check (the heartbeat's query) and the newest check of any outcome. The
+page lists the models with spend in the window; a model with no row reads "no
+price". The line under the list is plain only when the newest `ok` check is at
+most 3 days old and no refused or failed check came after it. A read that fails
+says so and shows no prices. The home page's spend tile calls the same endpoint
+without `prices=1` and does not pay for the two extra queries.
+
 **Running it by hand.** A dry run writes nothing, though it still opens and
 migrates the local store, which creates the tables and seeds an empty
 `model_prices`:

@@ -13,6 +13,9 @@ projects worked on mostly via the subscription read ~$0. The page states this.
 Query params:
   since=<YYYY-MM-DD> inclusive lower bound on date.
   until=<YYYY-MM-DD> inclusive upper bound on date.
+  prices=1           also return `prices`: the model price table and when it
+                     was last checked (web/price_helper.py). Only the Costs
+                     page asks; the home page's tile does not pay for it.
 """
 
 import json
@@ -20,6 +23,7 @@ from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, urlparse
 
 from access_helper import filter_rows, resolve_access
+from price_helper import load_prices
 from turso_helper import turso_query
 
 
@@ -79,6 +83,8 @@ class handler(BaseHTTPRequestHandler):
         rows.sort(key=lambda r: (r["date"], r["project"], r["model"]))
 
         payload = {"rows": rows}
+        if params.get("prices", [None])[0] == "1":
+            payload["prices"] = load_prices()
 
         self.send_response(200)
         if access.set_cookie:

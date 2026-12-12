@@ -28,7 +28,8 @@ if (src.indexOf('// <pure>', open + 1) >= 0) {
 
 const NAMES = ['fmtShortDate', 'fmtMonth', 'fmtMonthShort', 'addDays', 'mondayOf', 'bucketSizeFor',
                'bucketDates', 'bucketTotals', 'bucketIndexAt', 'fmtUsdAxis', 'fmtUsdFine', 'bucketUptime',
-               'projectStatus', 'shownNames', 'costProjectLabel', 'sharePct', 'tabsFor', 'currentTab', 'rovingIndex'];
+               'projectStatus', 'shownNames', 'costProjectLabel', 'sharePct', 'tabsFor', 'currentTab', 'rovingIndex',
+               'familySlug', 'fmtPerMTok', 'priceRows', 'priceStatus'];
 const pure = new Function(`"use strict";\n${src.slice(open, close)}\nreturn { ${NAMES.join(', ')} };`)();
 
 const tests = [];
@@ -462,6 +463,56 @@ test('tab bar: current tab by role', () => {
   assert.equal(cur('home', 'admin'), 'home');
   assert.equal(cur('project', 'admin'), null);
   assert.equal(cur('day', 'reader'), null);
+});
+
+test('model prices: family slug drops one date or -latest suffix', () => {
+  const f = pure.familySlug;
+  assert.equal(f('claude-haiku-4-5-20251001'), 'claude-haiku-4-5');
+  assert.equal(f('Claude-Sonnet-5-5-latest'), 'claude-sonnet-5-5');
+  assert.equal(f('claude-opus-5-5'), 'claude-opus-5-5');
+  assert.equal(f(null), '');
+});
+
+test('model prices: per-MTok money keeps two to three decimals', () => {
+  const f = pure.fmtPerMTok;
+  assert.equal(f(3), '$3');
+  assert.equal(f(0.1), '$0.10');
+  assert.equal(f(0.125), '$0.125');
+  assert.equal(f(0.01), '$0.01');
+  assert.equal(f(1.25), '$1.25');
+  assert.equal(f(undefined), '?');
+});
+
+test('model prices: one row per family in spend order, unpriced is null', () => {
+  const prices = { ok: true, models: { 'claude-haiku-4-5': { input: 1 } } };
+  const rows = pure.priceRows(
+    ['claude-new-9', 'claude-haiku-4-5-20251001', '_unknown_', 'claude-haiku-4-5'], prices);
+  assert.deepEqual(rows, [
+    { model: 'claude-new-9', price: null },
+    { model: 'claude-haiku-4-5', price: { input: 1 } },
+  ]);
+  assert.deepEqual(pure.priceRows(['x'], null), [{ model: 'x', price: null }]);
+});
+
+test('model prices: only a recent successful check reads as current', () => {
+  const st = pure.priceStatus;
+  const base = { ok: true, today: '2026-12-11', models: {} };
+  const ok = (d) => ({ date: d, outcome: 'ok', note: '' });
+  assert.equal(st(undefined).warn, true);
+  assert.match(st({ ok: null }).text, /Could not read/);
+  assert.match(st({ ...base, last_ok: null, last_check: null }).text, /never been checked/);
+  const fresh = st({ ...base, last_ok: '2026-12-11', last_check: ok('2026-12-11') });
+  assert.deepEqual(fresh, { warn: false, text: 'Checked against Anthropic’s pricing page Dec 11.' });
+  assert.equal(st({ ...base, last_ok: '2026-12-08', last_check: ok('2026-12-08') }).warn, false, '3 days is still fresh');
+  const stale = st({ ...base, last_ok: '2026-12-07', last_check: ok('2026-12-07') });
+  assert.deepEqual(stale, { warn: true, text: 'Prices were last checked Dec 7, 4 days ago.' });
+  const refused = st({ ...base, last_ok: '2026-12-10',
+    last_check: { date: '2026-12-11', outcome: 'refused', note: 'x' } });
+  assert.deepEqual(refused, { warn: true, text: 'The Dec 11 price check was refused. Prices are as of Dec 10.' });
+  const failed = st({ ...base, last_ok: '2026-12-10',
+    last_check: { date: '2026-12-11', outcome: 'failed', note: '' } });
+  assert.match(failed.text, /price check failed/);
+  assert.equal(st({ ...base, last_ok: 'garbage', last_check: null }).warn, true, 'an unreadable date is not fresh');
 });
 
 let failed = 0;

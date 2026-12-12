@@ -148,6 +148,18 @@ function activityTimeline(days) {
 }
 
 const MODELS = ['model-large', 'model-medium', 'model-small'];
+// The Costs page's price block: one changed price, one plain, and
+// model-small left out so the unpriced line renders.
+const PRICES = {
+  ok: true, today: labDay(0), last_ok: labDay(0),
+  last_check: { date: labDay(0), outcome: 'ok', note: '' },
+  models: {
+    'model-large': { input: 5, output: 25, cache_read: 0.5, cache_write_5m: 6.25, cache_write_1h: 10,
+                     since: labDay(2), previous: { input: 4, output: 20 } },
+    'model-medium': { input: 0.1, output: 0.5, cache_read: 0.01, cache_write_5m: 0.125, cache_write_1h: 0.2,
+                      since: null, previous: null },
+  },
+};
 
 function costRows(since, projects) {
   const rows = [];
@@ -363,7 +375,11 @@ export function apiFixture(pathname, searchParams, method = 'GET') {
   if (pathname === '/api/beacon') return ok({});
   if (pathname === '/api/visitor_overview') return ok(visitorOverview(searchParams.get('since')));
   if (pathname === '/api/activity_timeline') return ok(activityTimeline(searchParams.get('days')));
-  if (pathname === '/api/cost_overview') return ok({ rows: costRows(searchParams.get('since')) });
+  if (pathname === '/api/cost_overview') {
+    const body = { rows: costRows(searchParams.get('since')) };
+    if (searchParams.get('prices') === '1') body.prices = PRICES;
+    return ok(body);
+  }
   if (pathname === '/api/cost_timeline') {
     if (searchParams.get('detail') === '1') {
       return ok(costDetail(searchParams.get('project'), searchParams.get('since')));
