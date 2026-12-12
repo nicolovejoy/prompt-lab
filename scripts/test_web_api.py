@@ -2659,13 +2659,13 @@ def _():
     import os
     restore = _callback_env()
     saved_r = os.environ.get("READER_EMAILS")
-    os.environ["READER_EMAILS"] = "ELovejoy5@gmail.com, other@x.test"
+    os.environ["READER_EMAILS"] = "Reader.One@Example.com, other@x.test"
     try:
         mod = load_endpoint("web/api/callback.py", "endpoint_cb_reader")
 
         def fake_exchange(code):
             return {"id_token": _fake_id_token({
-                "email": "elovejoy5@gmail.com", "email_verified": True,
+                "email": "reader.one@example.com", "email_verified": True,
                 "aud": "test-client-id"})}
 
         r = patch(mod, _exchange_code=fake_exchange)
@@ -2677,7 +2677,7 @@ def _():
             assert token, "no cookie for reader email"
             payload = auth_helper.verify_token(token)
             assert payload and payload["role"] == "reader", f"got {payload}"
-            assert payload["email"] == "elovejoy5@gmail.com"
+            assert payload["email"] == "reader.one@example.com"
         finally:
             r()
     finally:
@@ -2724,7 +2724,7 @@ def _():
     import os
     restore = _callback_env()
     saved_r = os.environ.get("READER_EMAILS")
-    os.environ["READER_EMAILS"] = "elovejoy5@gmail.com"
+    os.environ["READER_EMAILS"] = "reader.one@example.com"
     try:
         mod = load_endpoint("web/api/callback.py", "endpoint_cb_neither")
 
@@ -2941,8 +2941,8 @@ def _():
 
 @test("callback login event: reader sign-in writes /login/reader")
 def _():
-    calls, h, payload = _cb_login("elovejoy5@gmail.com",
-                                  role_env="elovejoy5@gmail.com",
+    calls, h, payload = _cb_login("reader.one@example.com",
+                                  role_env="reader.one@example.com",
                                   name="endpoint_cb_login_reader")
     assert h.status_code == 302, f"got {h.status_code}"
     assert payload and payload["role"] == "reader", payload
