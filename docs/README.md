@@ -26,6 +26,7 @@ rules and follow the pointers below instead of loading every plan.
 | Health checks and machines | [Health convention](health-convention.md), [Pi inventory](pi-inventory.md) |
 | Installing or changing the page-view beacon | [Beacon interface](beacon.md) |
 | Why each shared convention exists | [Shared conventions detail](shared-conventions-detail.md) |
+| Letting a repository opt out of the shared block (not built) | [Opt-out plan](shared-conventions-optout-plan.md) |
 | Notes between repositories | [Handoff channel](handoff-repo-plan.md) |
 | Routine versus historical scripts | [Script inventory](../scripts/README.md) |
 | Publishing to the public endpoint | [Public drafts](../drafts/README.md) |
