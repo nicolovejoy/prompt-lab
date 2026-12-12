@@ -17,9 +17,9 @@ co-builder gets rules from the shared block that conflict with his own.
   still prints `opted-out` and says a block is present. Nothing removes it.
   (Nico, 2026-12-12.)
 
-## Open: where the record lives
+## Decided: where the record lives
 
-Recommended: `workflow/shared-optout.txt` in this repo, one project name per
+(Nico, 2026-12-12.) `workflow/shared-optout.txt` in this repo, one project name per
 line, `#` comments allowed, installed by copy to `~/.claude/shared-optout.txt`.
 
 Reasons:
