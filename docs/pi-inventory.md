@@ -63,13 +63,15 @@ its SSH add-on).
   - `influx.pianohouseproject.org` → `influxdb:8086` (Access-gated, `span-web` service token)
   - `span.pianohouseproject.org` → `web:3000` — **route deleted 2026-09-19**
     (`web` retired 2026-08-13; the hostname is served by Vercel)
-  - `koma.pianohouseproject.org` → `nudge-board:80` (**not** behind Access:
-    answers directly, per SPAN 2026-09-19; whether that is intended is nudge's call)
-  - `michael.pianohouseproject.org` → `nudge-board:80` (same: not behind Access)
+  - `koma.`, `michael.`, `jimmy.` and `jeff.pianohouseproject.org` →
+    `nudge-board:80`. **Not** behind Access, on purpose (nudge, 2026-12-12):
+    recipients cannot pass a login, so the secret token path is the gate and
+    the root answers 404. `jimmy.` and `jeff.` were added to this list on
+    nudge's word that day, not read from the tunnel.
   - catch-all → 404
   **The tunnel is shared beyond SPAN:** `nudge-board` lives in the nudge
   project's own compose project (`deploy`) but joins SPAN's `pi_default`
-  network, so restarting SPAN's `cloudflared` blips all five hostnames. One
+  network, so restarting SPAN's `cloudflared` blips every hostname above. One
   connector is registered.
   The mini's old `com.span.bath-detector` LaunchAgent was ruled LEGACY
   2026-08-13 (detection moved to the Docker service; the plist was a
