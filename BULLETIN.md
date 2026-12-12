@@ -10,6 +10,40 @@ entry — history lives in git. When advice no longer applies, delete the entry.
 
 ---
 
+## 2026-12-11 — Smoke an unmerged branch as a signed-in user by serving it on the prod origin
+
+Scope: any repo whose app signs in per origin (Firebase Auth, OAuth cookies, a passkey) and keeps a signed-in browser profile for smokes
+
+**The profile is signed in on the prod origin only, so a branch that needs real user
+data could only be smoked after merge. Serve the local build on the prod origin
+instead.** Found in musicforge (2026-12-04), in one Playwright script attached to the
+profile over CDP:
+
+1. Open prod, unregister the service worker and delete its caches. Otherwise it
+   serves the old bundle and bypasses routing.
+2. `context.route('https://prod-origin/**')`, and fulfil each request from the local
+   dev server: `route.fetch({ url: 'http://localhost:PORT' + path })`, then
+   `route.fulfill({ response })`. Requests to other hosts (APIs, auth, storage) pass
+   through untouched.
+3. Drive the app as usual. Sign-in state, IndexedDB and third-party tokens are
+   prod's; the code is the branch's.
+
+What it cost four failed runs to learn:
+
+- Turn the dev server's live reload off (Vite: `server.hmr: false`, in a temp config
+  outside the repo that merges the real one, on its own port). With it on, the page
+  reloads forever.
+- Routes die when the script disconnects, so the smoke is one script, not a series
+  of attach-and-run snippets. Open a fresh page and close it at the end.
+- Wait on the true end state, not on text that is also there at the start. A wait
+  for "saved." matched "0 of 3 saved." and the page closed mid-write.
+- Styling did not load this way in musicforge (cause not found). It proves function,
+  not layout.
+- It writes to the real account behind the profile. Use a test account and say what
+  was left on it.
+- Send output to a file and give the script its own watchdog timeout. A hung run
+  piped through `tail` shows nothing until it ends.
+
 ## 2026-12-01 — The last check before merge runs CI's exact command
 
 Scope: every repo with CI
