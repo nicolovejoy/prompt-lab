@@ -193,6 +193,52 @@ with tempfile.TemporaryDirectory() as td:
     ).stdout
     check("handoff: non-numeric HANDOFF_HEADLINE_DAYS falls back to 30d", "newer than 30d" in out_bad)
 
+    # Stale count: Active entries older than HANDOFF_STALE_DAYS are counted in
+    # the channel's header, in both directions, and one line says how to close
+    # them. Never a headline, never a body, and nothing from Archived.
+    check("stale: the 90-day-old entry is counted in the header",
+          "1 incoming, 1 older than 14d" in out, out[-900:])
+    check("stale: one line says how to close", out.count("handoff.sh archive") == 1)
+    out_s = subprocess.run([CTX_SH], cwd=CHECKOUT, capture_output=True, text=True,
+                           env=dict(env, HANDOFF_STALE_DAYS="2")).stdout
+    check("stale: HANDOFF_STALE_DAYS narrows it, own outgoing notes included",
+          "3 older than 2d" in out_s, out_s[-900:])
+    out_s = subprocess.run([CTX_SH], cwd=CHECKOUT, capture_output=True, text=True,
+                           env=dict(env, HANDOFF_STALE_DAYS="200")).stdout
+    check("stale: nothing old enough, no count and no how-to line",
+          "older than 200d" not in out_s and "handoff.sh archive" not in out_s, out_s[-900:])
+    out_s = subprocess.run([CTX_SH], cwd=CHECKOUT, capture_output=True, text=True,
+                           env=dict(env, HANDOFF_STALE_DAYS="abc")).stdout
+    check("stale: non-numeric HANDOFF_STALE_DAYS falls back to 14d",
+          "1 older than 14d" in out_s)
+    # An undated `### ` line is not graded: it must not read as old.
+    channel.write_text(channel.read_text().replace(
+        "## Active\n\n", "## Active\n\n### undated heading inside Active\n\n", 1))
+    out_s = subprocess.run([CTX_SH], cwd=CHECKOUT, capture_output=True, text=True, env=env).stdout
+    check("stale: an undated headline is not counted as old",
+          "4 active entries" in out_s and "1 older than 14d" in out_s, out_s[-900:])
+    channel.write_text(channel.read_text().replace("### undated heading inside Active\n\n", "", 1))
+
+    # Headers inside a code fence are body text: an entry that quotes an old
+    # `### <date>` line, or a `## ` line, must not change any count.
+    original = channel.read_text()
+    channel.write_text(original.replace(
+        "BODY_LINE_MUST_NOT_APPEAR_ONE\n",
+        f"BODY_LINE_MUST_NOT_APPEAR_ONE\n\n```\n## quoted section\n### {stale} quoted → {project}: FENCED_HEADLINE\n```\n", 1))
+    out_s = subprocess.run([CTX_SH], cwd=CHECKOUT, capture_output=True, text=True, env=env).stdout
+    check("fence: a quoted headline is not an entry, and entries after it still count",
+          "3 active entries, 2 newer than 30d, 1 incoming, 1 older than 14d" in out_s
+          and "FENCED_HEADLINE" not in out_s, out_s[-900:])
+    # A fence that is never closed: the channel is named as unreadable, never
+    # dropped and never counted.
+    channel.write_text(original.replace(
+        "BODY_LINE_MUST_NOT_APPEAR_ONE\n", "BODY_LINE_MUST_NOT_APPEAR_ONE\n\n```\nnever closed\n", 1))
+    out_s = subprocess.run([CTX_SH], cwd=CHECKOUT, capture_output=True, text=True, env=env).stdout
+    check("unclosed fence: channel reported as could-not-read, not silent",
+          "Could not read" in out_s and f"peer-{project}" in out_s and "active entries" not in out_s,
+          out_s[-900:])
+    channel.write_text(original)
+
     # M == 0: a channel with only stale entries still prints its header (with
     # count) so an old-but-unarchived backlog stays visible — just no headlines.
     env3 = dict(env, HANDOFF_HEADLINE_DAYS="1")
@@ -200,7 +246,7 @@ with tempfile.TemporaryDirectory() as td:
         [CTX_SH], cwd=CHECKOUT, capture_output=True, text=True, env=env3
     ).stdout
     check("handoff: M==0 channel is still counted, and not called empty",
-          f"in: peer-{project} (3 active, 0 newer than 1d)" in out3
+          f"in: peer-{project} (3 active, 0 newer than 1d, 1 older than 14d)" in out3
           and "older active entries are counted, not read" in out3 and "No open asks" not in out3)
     check(
         "handoff: M==0 no headlines listed",

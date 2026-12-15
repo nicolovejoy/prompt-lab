@@ -168,6 +168,13 @@ case "$HANDOFF_HEADLINE_DAYS" in ''|*[!0-9]*) HANDOFF_HEADLINE_DAYS=30 ;; esac
 # "received" is not a drop word: "token not received" is an ask.
 HANDOFF_HEADLINE_MAX="${HANDOFF_HEADLINE_MAX:-3}"
 case "$HANDOFF_HEADLINE_MAX" in ''|*[!0-9]*) HANDOFF_HEADLINE_MAX=3 ;; esac
+# Stale count (2026-12-14). Entries were appended and never archived: a thread
+# that ended in "done, no reply needed" asked nothing, so nobody closed it.
+# Count the Active entries older than HANDOFF_STALE_DAYS in each channel, in
+# both directions (this repo's own notes too: the poster of a closing note is
+# the one who archives). A number, never a headline or a body.
+HANDOFF_STALE_DAYS="${HANDOFF_STALE_DAYS:-14}"
+case "$HANDOFF_STALE_DAYS" in ''|*[!0-9]*) HANDOFF_STALE_DAYS=14 ;; esac
 if [ -d "$HANDOFF_DIR/.git" ]; then
   # Pull BEFORE scanning. Gating the pull on having already matched a file is a
   # chicken-and-egg: a channel created by the other side does not exist in this
@@ -192,10 +199,20 @@ if [ -d "$HANDOFF_DIR/.git" ]; then
   if [ -n "$MATCHED" ]; then
     HANDOFF_CUTOFF="$(date -v-"${HANDOFF_HEADLINE_DAYS}"d '+%Y-%m-%d' 2>/dev/null \
       || date -d "${HANDOFF_HEADLINE_DAYS} days ago" '+%Y-%m-%d')"
-    HANDOFF_ASKS=""; HANDOFF_QUIET=""
+    HANDOFF_STALE_CUTOFF="$(date -v-"${HANDOFF_STALE_DAYS}"d '+%Y-%m-%d' 2>/dev/null \
+      || date -d "${HANDOFF_STALE_DAYS} days ago" '+%Y-%m-%d')"
+    HANDOFF_ASKS=""; HANDOFF_QUIET=""; HANDOFF_STALE_ANY=""; HANDOFF_UNREAD=""
     for f in $MATCHED; do
       # Only `### ` lines inside `## Active`; date is the first token after `### `.
-      HEADLINES="$(awk '/^## Active/{a=1;next} /^## /{a=0} a && /^### /' "$f")"
+      # A header inside a code fence is body text. Same rule as active_headlines
+      # in handoff.sh, so what is counted here is what `archive` can close.
+      HEADLINES="$(awk '/^[ \t]*(```|~~~)/{fence=!fence;next} fence{next} /^## Active/{a=1;next} /^## /{a=0} a && /^### /' "$f")"
+      # A fence that is never closed hides every header after it. That is
+      # "could not read", never "no entries": name the channel and count nothing.
+      if awk '/^[ \t]*(```|~~~)/{fence=!fence} END{exit fence ? 0 : 1}' "$f"; then
+        HANDOFF_UNREAD+="${HANDOFF_UNREAD:+, }$(basename "$f" .md)"
+        continue
+      fi
       [ -n "$HEADLINES" ] || continue
       TOTAL="$(printf '%s\n' "$HEADLINES" | wc -l | tr -d ' ')"
       # substr($0,5,10) assumes `### YYYY-MM-DD …`; a `### ` line that doesn't
@@ -203,6 +220,17 @@ if [ -d "$HANDOFF_DIR/.git" ]; then
       # and may be silently included or excluded rather than erroring.
       FRESH="$(printf '%s\n' "$HEADLINES" | awk -v c="$HANDOFF_CUTOFF" 'substr($0,5,10) >= c')"
       FRESH_N="$(printf '%s' "$FRESH" | grep -c '^### ' || true)"
+      # Only headlines that carry a date are graded: an undated `### ` line
+      # compared as text would read as old or new by accident. An empty
+      # cutoff (both `date` forms failed) counts nothing rather than everything.
+      STALE_N=0
+      [ -n "$HANDOFF_STALE_CUTOFF" ] && STALE_N="$(printf '%s\n' "$HEADLINES" | awk -v c="$HANDOFF_STALE_CUTOFF" '
+        /^### [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]/ && substr($0,5,10) < c { n++ }
+        END { print n + 0 }')"
+      STALE_NOTE=""
+      if [ "$STALE_N" -gt 0 ]; then
+        STALE_NOTE=", $STALE_N older than ${HANDOFF_STALE_DAYS}d"; HANDOFF_STALE_ANY=1
+      fi
       ASKS="$(printf '%s\n' "$FRESH" | awk -v p="$PROJECT" '
         !/^### / { next }
         tolower($0) ~ /(nothing needed|no reply needed)[.!]?[ \t]*$/ { next }
@@ -223,20 +251,24 @@ if [ -d "$HANDOFF_DIR/.git" ]; then
       # line below. The header used to repeat the how-to-read text per channel,
       # which cost more than the headlines it introduced.
       if [ -n "$SHOWN" ]; then
-        HANDOFF_ASKS+="$(basename "$f"): $TOTAL active entries, $FRESH_N newer than ${HANDOFF_HEADLINE_DAYS}d, $ASKS_N incoming
+        HANDOFF_ASKS+="$(basename "$f"): $TOTAL active entries, $FRESH_N newer than ${HANDOFF_HEADLINE_DAYS}d, $ASKS_N incoming$STALE_NOTE
 $SHOWN
 "
       else
-        HANDOFF_QUIET+="${HANDOFF_QUIET:+, }$(basename "$f" .md) ($TOTAL active, $FRESH_N newer than ${HANDOFF_HEADLINE_DAYS}d)"
+        HANDOFF_QUIET+="${HANDOFF_QUIET:+, }$(basename "$f" .md) ($TOTAL active, $FRESH_N newer than ${HANDOFF_HEADLINE_DAYS}d$STALE_NOTE)"
       fi
     done
-    if [ -n "$HANDOFF_ASKS$HANDOFF_QUIET" ]; then
+    if [ -n "$HANDOFF_ASKS$HANDOFF_QUIET$HANDOFF_UNREAD" ]; then
       CTX+="
 Cross-repo handoff (incoming headlines newer than ${HANDOFF_HEADLINE_DAYS}d, newest $HANDOFF_HEADLINE_MAX per channel; not shown: this repo's own notes and ones ending 'nothing needed' or 'no reply needed'):
 $HANDOFF_ASKS"
       [ -n "$HANDOFF_QUIET" ] && CTX+="No incoming headline newer than ${HANDOFF_HEADLINE_DAYS}d to show (older active entries are counted, not read) in: $HANDOFF_QUIET
 "
       CTX+="Read a channel's Active section only when acting on it: awk '/^## Active/{a=1} /^## Archived/{a=0} a' ~/src/.handoff/<channel>.md; reply via 'handoff.sh append'.
+"
+      [ -n "$HANDOFF_UNREAD" ] && CTX+="⚠️ Could not read (a code fence is never closed, so entries were NOT counted; fix the file in ~/src/.handoff): $HANDOFF_UNREAD
+"
+      [ -n "$HANDOFF_STALE_ANY" ] && CTX+="Active entries older than ${HANDOFF_STALE_DAYS}d are counted above. Close what is finished: handoff.sh archive <channel>.md \"<date and subject>\" \"Resolved: <outcome>\".
 "
     fi
   fi
