@@ -217,6 +217,12 @@ check("empty outcome: exit 64", r.returncode == 64, f"rc={r.returncode}")
 r = sb.run(sb.a, "archive", CHANNEL, "FIRST subject", "Resolved: one\n### 2026-09-09 forged headline")
 check("multi-line outcome: exit 64", r.returncode == 64, f"rc={r.returncode}")
 
+r = sb.run(sb.a, "archive", CHANNEL, "FIRST subject", "### 2026-09-09 forged headline")
+check("outcome starting with #: exit 64", r.returncode == 64, f"rc={r.returncode}")
+
+r = sb.run(sb.a, "archive", CHANNEL, "FIRST subject", "```")
+check("outcome that is a code fence: exit 64", r.returncode == 64, f"rc={r.returncode}")
+
 r = sb.run(sb.a, "archive", CHANNEL, "", "Resolved: x.")
 check("empty match: exit 64", r.returncode == 64, f"rc={r.returncode}")
 
@@ -268,7 +274,64 @@ check("offline: and committed",
       and "archive" in sb.git(sb.a, "log", "-1", "--format=%s").stdout)
 sb.close()
 
-# 7. Usage text names the verb.
+# 7. Unsafe repository states: refuse, change nothing, never make a commit that
+#    a later abort would drop.
+sb = Sandbox()
+(sb.a / ".git" / "rebase-merge").mkdir()
+before = sb.text(sb.a)
+r = sb.run(sb.a, "archive", CHANNEL, "FIRST subject", "Resolved: x.")
+check("rebase in progress: exit 3", r.returncode == 3, f"rc={r.returncode} {r.stderr[-200:]}")
+check("rebase in progress: file unchanged", sb.text(sb.a) == before)
+check("rebase in progress: left for the human, not aborted", (sb.a / ".git" / "rebase-merge").is_dir())
+sb.close()
+
+sb = Sandbox()
+(sb.a / CHANNEL).write_text(sb.text(sb.a).replace(
+    "First body.", "<<<<<<< HEAD\nFirst body.\n=======\nOther body.\n>>>>>>> theirs"))
+sb.git(sb.a, "commit", "-q", "-am", "markers committed by mistake")
+before = sb.text(sb.a)
+r = sb.run(sb.a, "archive", CHANNEL, "FIRST subject", "Resolved: x.")
+check("conflict markers: exit 3", r.returncode == 3, f"rc={r.returncode} {r.stderr[-200:]}")
+check("conflict markers: file unchanged", sb.text(sb.a) == before)
+sb.close()
+
+# The pull itself conflicts: both clones changed the same line. The rebase is
+# aborted, nothing is archived, and the local commit survives.
+sb = Sandbox()
+for clone, word in ((sb.b, "theirs"), (sb.a, "ours")):
+    (clone / CHANNEL).write_text(sb.text(clone).replace("First body.", f"First body, {word}."))
+    sb.git(clone, "commit", "-q", "-am", f"edit {word}")
+sb.git(sb.b, "push", "-q", "origin", "HEAD:main")
+head_before = sb.git(sb.a, "rev-parse", "HEAD").stdout
+r = sb.run(sb.a, "archive", CHANNEL, "FIRST subject", "Resolved: x.")
+check("pull conflict: exit 3", r.returncode == 3, f"rc={r.returncode} {r.stderr[-200:]}")
+check("pull conflict: rebase aborted, local commit kept",
+      not (sb.a / ".git" / "rebase-merge").exists()
+      and sb.git(sb.a, "rev-parse", "HEAD").stdout == head_before)
+check("pull conflict: nothing archived, no markers",
+      "Resolved: x." not in sb.text(sb.a) and "<<<<<<<" not in sb.text(sb.a))
+sb.close()
+
+# A code fence that is never closed hides every header after it.
+sb = Sandbox(baseline=BASELINE.replace("Third body.", "Third body.\n\n```\nnever closed"))
+before = sb.text(sb.a)
+r = sb.run(sb.a, "archive", CHANNEL, "THIRD subject", "Resolved: x.")
+check("unclosed fence: refused", r.returncode == 1 and "fence" in r.stderr, f"rc={r.returncode} {r.stderr[-200:]}")
+check("unclosed fence: file unchanged, no second Archived header", sb.text(sb.a) == before)
+sb.close()
+
+# `sync` never commits a temp file left by a killed run.
+sb = Sandbox()
+(sb.a / f"{CHANNEL}.handoff.tmp.4242").write_text("half-written\n")
+(sb.a / "note.md").write_text("a real pending change\n")
+r = sb.run(sb.a, "sync")
+check("sync: exits 0", r.returncode == 0, r.stderr[-300:])
+tracked = sb.git(sb.a, "ls-files").stdout
+check("sync: commits the real change, not the temp file",
+      "note.md" in tracked and "handoff.tmp" not in tracked, tracked)
+sb.close()
+
+# 8. Usage text names the verb.
 sb = Sandbox()
 r = sb.run(sb.a, "bogus")
 check("usage: mentions archive", r.returncode == 64 and "archive" in r.stderr, r.stderr)

@@ -97,13 +97,18 @@ lock_or_exit() {
 
 # --- The `### ` headlines inside ## Active, one per line as "<line number>\t<headline>".
 #     A header inside a code fence is body text, not a header: entries quote
-#     chart files and shell output whose lines start with `#`.
+#     chart files and shell output whose lines start with `#`. Exits 3 when a
+#     fence is still open at the end of the file: every header after it would
+#     read as body text, so the listing cannot be trusted.
+#     session-context.sh applies the same fence rule when it counts entries;
+#     keep the two in step.
 active_headlines() {
   awk '
     /^[ \t]*(```|~~~)/ { fence = !fence; next }
     fence { next }
     /^## / { active = (!seen && /^## Active/); if (active) seen = 1; next }
     active && /^### / { print NR "\t" $0 }
+    END { if (fence) exit 3 }
   ' "$1"
 }
 
@@ -138,7 +143,7 @@ archive_entries() {
         }
         if (cur) { moved[i] = 1; if (line !~ /^[ \t]*$/) elast[cur] = i }
       }
-      if (nent != want) exit 1
+      if (fence || nent != want) exit 1
       lastblank = 1
       for (i = 1; i <= NR; i++) {
         if (!moved[i]) { print L[i]; lastblank = (L[i] ~ /^[ \t]*$/) }
@@ -211,12 +216,30 @@ case "$cmd" in
     # carry a `### ` headline and forge an entry.
     case "$outcome" in
       ''|*$'\n'*|*$'\r'*) echo "handoff: the outcome must be one non-empty line. $usage" >&2; exit 64 ;;
+      '#'*|'```'*|'~~~'*) echo "handoff: the outcome must not start with '#' or a code fence. $usage" >&2; exit 64 ;;
     esac
     lock_or_exit
+    # Never edit on top of a half-finished rebase: the commit would land on a
+    # detached HEAD and the next abort would drop it.
+    if [ -d "$REPO/.git/rebase-merge" ] || [ -d "$REPO/.git/rebase-apply" ]; then
+      echo "CONFLICT: a rebase is in progress in $REPO. Resolve it there first. Nothing was archived." >&2; exit 3
+    fi
     # The entry may have been posted from the other side since this clone last
-    # pulled. Best-effort and time-boxed, like the hook's pull.
-    run_timeout "$PULL_TIMEOUT_SECS" git -C "$REPO" pull --rebase --autostash --quiet 2>/dev/null
-    heads="$(active_headlines "$REPO/$file")"
+    # pulled. Same pull as sync_push: no timeout that could kill git mid-rebase
+    # and no autostash. A conflict is aborted and reported; any other failure
+    # (offline, a dirty tree) falls through to the local copy, and sync_push
+    # reports it after the commit.
+    if ! git_h pull --rebase --quiet 2>/dev/null; then
+      if [ -d "$REPO/.git/rebase-merge" ] || [ -d "$REPO/.git/rebase-apply" ]; then
+        git_h rebase --abort >/dev/null 2>&1 || true
+        echo "CONFLICT: rebase failed before archiving. Resolve manually in $REPO. Nothing was archived." >&2; exit 3
+      fi
+    fi
+    if grep -q -e '^<<<<<<< ' -e '^>>>>>>> ' "$REPO/$file"; then
+      echo "CONFLICT: $file holds merge conflict markers. Resolve them in $REPO first. Nothing was archived." >&2; exit 3
+    fi
+    heads="$(active_headlines "$REPO/$file")" || {
+      echo "handoff: could not read the entries in $file (a code fence is never closed). Fix the file in $REPO first. Nothing was archived." >&2; exit 1; }
     picks=""; picked=""; i=2
     while [ "$i" -lt "$#" ]; do
       match="${!i}"; i=$((i + 1))
@@ -253,7 +276,9 @@ case "$cmd" in
     ;;
   sync)
     lock_or_exit
-    git_h add -A
+    # A run killed between writing its temp file and the rename leaves the
+    # temp file in the repo. Never commit it.
+    git_h add -A -- . ':(exclude)*.handoff.tmp.*'
     git_h diff --cached --quiet 2>/dev/null || git_h commit -m "handoff: sync" --quiet
     sync_push; exit $?
     ;;

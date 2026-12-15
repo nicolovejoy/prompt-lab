@@ -204,7 +204,9 @@ if [ -d "$HANDOFF_DIR/.git" ]; then
     HANDOFF_ASKS=""; HANDOFF_QUIET=""; HANDOFF_STALE_ANY=""
     for f in $MATCHED; do
       # Only `### ` lines inside `## Active`; date is the first token after `### `.
-      HEADLINES="$(awk '/^## Active/{a=1;next} /^## /{a=0} a && /^### /' "$f")"
+      # A header inside a code fence is body text. Same rule as active_headlines
+      # in handoff.sh, so what is counted here is what `archive` can close.
+      HEADLINES="$(awk '/^[ \t]*(```|~~~)/{fence=!fence;next} fence{next} /^## Active/{a=1;next} /^## /{a=0} a && /^### /' "$f")"
       [ -n "$HEADLINES" ] || continue
       TOTAL="$(printf '%s\n' "$HEADLINES" | wc -l | tr -d ' ')"
       # substr($0,5,10) assumes `### YYYY-MM-DD …`; a `### ` line that doesn't

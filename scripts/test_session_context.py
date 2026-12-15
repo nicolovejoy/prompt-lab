@@ -219,6 +219,18 @@ with tempfile.TemporaryDirectory() as td:
           "4 active entries" in out_s and "1 older than 14d" in out_s, out_s[-900:])
     channel.write_text(channel.read_text().replace("### undated heading inside Active\n\n", "", 1))
 
+    # Headers inside a code fence are body text: an entry that quotes an old
+    # `### <date>` line, or a `## ` line, must not change any count.
+    original = channel.read_text()
+    channel.write_text(original.replace(
+        "BODY_LINE_MUST_NOT_APPEAR_ONE\n",
+        f"BODY_LINE_MUST_NOT_APPEAR_ONE\n\n```\n## quoted section\n### {stale} quoted → {project}: FENCED_HEADLINE\n```\n", 1))
+    out_s = subprocess.run([CTX_SH], cwd=CHECKOUT, capture_output=True, text=True, env=env).stdout
+    check("fence: a quoted headline is not an entry, and entries after it still count",
+          "3 active entries, 2 newer than 30d, 1 incoming, 1 older than 14d" in out_s
+          and "FENCED_HEADLINE" not in out_s, out_s[-900:])
+    channel.write_text(original)
+
     # M == 0: a channel with only stale entries still prints its header (with
     # count) so an old-but-unarchived backlog stays visible — just no headlines.
     env3 = dict(env, HANDOFF_HEADLINE_DAYS="1")
