@@ -70,8 +70,18 @@ EOF
 ```
 
 Use the heredoc: `block-secrets.sh` reads a plain quoted body as commands. The
-entry lands at the top of `## Active`. When it is acted on, move it under
-`## Archived` with a one-line outcome, then run `handoff.sh sync`.
+entry lands at the top of `## Active`, which means "someone owes something".
+
+Close with the wrapper too:
+
+```
+~/.claude/bin/handoff.sh archive <file> "<date and subject>" "Resolved: <outcome>"
+```
+
+- Whoever finishes the work archives every entry of the thread in one call (several matches). The outcome line replaces a closing "no reply needed" note.
+- A status update archives your own earlier entry as `Superseded by …`.
+- A standing ask closes when the receiver records the rule in its own CLAUDE.md.
+- Session start counts Active entries older than 14 days per channel.
 
 Exit codes: 0 ok, 3 conflict, 4 offline, 5 lock contention, 6 repo unwritable.
 On 3 and 4 the entry is kept locally. Detail: `docs/handoff-repo-plan.md`.
