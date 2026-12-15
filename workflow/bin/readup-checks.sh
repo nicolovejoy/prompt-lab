@@ -109,7 +109,7 @@ else
 fi
 
 # --- 6. shared-conventions drift (check only) --------------------------------
-conv() {  # $1 = file → in sync | behind | tampered | missing | absent
+conv() {  # $1 = file → in sync | behind | tampered | missing | absent | opted-out | unknown
   local f="$1" out
   if [ -x "$HOME/.claude/bin/sync-shared-md.sh" ]; then
     out="$("$HOME/.claude/bin/sync-shared-md.sh" --check "./$f" 2>&1 | head -1)"

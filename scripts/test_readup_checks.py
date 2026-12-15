@@ -131,6 +131,9 @@ exit "${FAKE_AUDIT_RC:-0}"
     tampered = probe(FAKE_CONV_CLAUDE="tampered")
     check("locally changed shared block is reported as tampered",
           "CONVENTIONS_CLAUDE=tampered" in tampered)
+    opted_out = probe(FAKE_CONV_CLAUDE="opted-out")
+    check("an opted-out repository is reported as opted-out",
+          "CONVENTIONS_CLAUDE=opted-out\n" in opted_out, opted_out)
     conv_log = Path(tmp) / "conv.log"
     probe(FAKE_CONV_LOG=str(conv_log))
     check("root CLAUDE.md is the default conventions target",

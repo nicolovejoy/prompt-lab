@@ -8,6 +8,11 @@
 # behind or whose existing file has no block. It never creates an absent file,
 # overwrites a tampered block, commits, or pushes.
 #
+# A repository named in shared-optout.txt is reported as `opted-out` and never
+# applied; that is not a problem and does not fail the run. If the list cannot
+# be read, every member is `unknown: could not read the opt-out list`, nothing
+# is applied, and the run exits nonzero.
+#
 # A directory with a .git entry that git cannot read is reported as `unreadable`
 # and the run exits nonzero. It is never skipped as if it were a plain directory.
 #
@@ -83,8 +88,14 @@ for repo in "$ROOT"/*; do
     state="${output%%:*}"
     [ "$state" = "in sync" ] && state=current
     case "$state" in
-        current|behind|tampered|missing|absent) ;;
-        *) state=unknown; problems=1 ;;
+        current|behind|tampered|missing|absent|opted-out) ;;
+        *)
+            # Could not check. Keep the helper's own first line as the reason.
+            detail="${output%%$'\n'*}"
+            detail="${detail#unknown: }"
+            state="unknown${detail:+: $detail}"
+            problems=1
+            ;;
     esac
 
     if [ "$MODE" = "--apply" ] && { [ "$state" = behind ] || [ "$state" = missing ]; }; then

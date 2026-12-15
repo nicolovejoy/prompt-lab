@@ -1,9 +1,18 @@
 # Opt-out from the shared-conventions sync: plan
 
-Written 2026-12-12. Not built. Asked for by ear-worm on 2026-12-04: its
+Written 2026-12-12. Built 2026-12-14 (steps 1 to 4); steps 5 to 7 are owed
+until `./workflow/install.sh` has run. Asked for by ear-worm on 2026-12-04: its
 co-builder gets rules from the shared block that conflict with his own.
 
-## What is true today
+Three things the build added to the design below:
+
+- `SHARED_OPTOUT=/path` overrides the list, as `CLAUDE_MD_SHARED` does the
+  block. The tests use it so no result depends on the installed list.
+- `unknown` carries its reason in brackets, and the fleet prints that line
+  for each member in place of a bare `unknown`.
+- `scripts/test_sync_shared_md.py` now runs in CI. It did not before.
+
+## What was true before the build
 
 - `sync-shared-md.sh --check` on ear-worm's `CLAUDE.md` prints `missing`, so
   every `/readup` there offers the apply command.
