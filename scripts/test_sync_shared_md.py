@@ -315,22 +315,103 @@ with tempfile.TemporaryDirectory() as tmp:
     check("--apply without the project resolver refuses and writes nothing",
           r.returncode == 3 and read(loud) == before, r.stdout + r.stderr)
 
-    # No override and nothing installed: the list shipped next to the script
-    # is read, and it names ear-worm.
+    # Odd targets must not get past the list. The name comes from where the
+    # write would really land, not from the path as typed.
+    fossil_file = os.path.join(fossil, "CLAUDE.md")
+    before = read(fossil_file)
+    os.symlink(fossil, os.path.join(tmp, "ew"))
+    via_dir = os.path.join(tmp, "ew", "CLAUDE.md")
+    r = run("--check", via_dir)
+    check("a symlinked directory into an opted-out checkout reads opted-out",
+          r.returncode == 0 and r.stdout.startswith("opted-out: "), r.stdout + r.stderr)
+    r = run("--apply", via_dir)
+    check("--apply through a symlinked directory writes nothing",
+          r.returncode == 7 and read(fossil_file) == before, r.stdout + r.stderr)
+
+    other = fossil_checkout("other-repo")
+    via_file = os.path.join(other, "CLAUDE.md")
+    os.symlink(fossil_file, via_file)
+    r = run("--check", via_file)
+    check("a symlinked CLAUDE.md pointing into an opted-out checkout reads opted-out",
+          r.returncode == 0 and r.stdout.startswith("opted-out: "), r.stdout + r.stderr)
+    r = run("--apply", via_file)
+    check("--apply through a symlinked CLAUDE.md writes nothing",
+          r.returncode == 7 and read(fossil_file) == before, r.stdout + r.stderr)
+
+    dangling = os.path.join(other, "NEW.md")
+    os.symlink(os.path.join(fossil, "NEW.md"), dangling)
+    r = run("--apply", dangling)
+    check("--apply through a dangling symlink creates nothing in an opted-out checkout",
+          r.returncode == 7 and not os.path.exists(os.path.join(fossil, "NEW.md")),
+          r.stdout + r.stderr)
+
+    deep = os.path.join(fossil, "not", "yet", "CLAUDE.md")
+    r = run("--check", deep)
+    check("a target in a directory that does not exist yet reads opted-out",
+          r.returncode == 0 and r.stdout.startswith("opted-out: "), r.stdout + r.stderr)
+    r = run("--apply", deep)
+    check("--apply creates no directory in an opted-out checkout",
+          r.returncode == 7 and not os.path.exists(os.path.join(fossil, "not")),
+          r.stdout + r.stderr)
+    r = run("--apply", "not/yet/CLAUDE.md", cwd=fossil)
+    check("--apply with a relative path into a missing directory creates nothing",
+          r.returncode == 7 and not os.path.exists(os.path.join(fossil, "not")),
+          r.stdout + r.stderr)
+
+    # A linked worktree of an opted-out git repository, under another name.
+    subprocess.run(["git", "-C", quiet, "-c", "user.name=test", "-c",
+                    "user.email=test@example.com", "-c", "commit.gpgsign=false",
+                    "commit", "-q", "--allow-empty", "-m", "init"], check=True)
+    worktree = os.path.join(tmp, "agent-1234")
+    subprocess.run(["git", "-C", quiet, "worktree", "add", "-q", worktree],
+                   check=True, capture_output=True)
+    r = run("--check", os.path.join(worktree, "CLAUDE.md"))
+    check("a linked worktree of an opted-out repository reads opted-out",
+          r.returncode == 0 and r.stdout.startswith("opted-out: "), r.stdout + r.stderr)
+    r = run("--apply", os.path.join(worktree, "NEW.md"))
+    check("--apply writes nothing in a linked worktree of an opted-out repository",
+          r.returncode == 7 and not os.path.exists(os.path.join(worktree, "NEW.md")),
+          r.stdout + r.stderr)
+
+    # A list saved with Windows line endings still matches.
+    crlf = os.path.join(tmp, "crlf.txt")
+    with open(crlf, "wb") as f:
+        f.write(b"# list\r\nquiet-fossil\r\n")
+    r = run("--check", fossil_file, env={**env, "SHARED_OPTOUT": crlf})
+    check("a list with CRLF line endings still matches",
+          r.returncode == 0 and r.stdout.startswith("opted-out: "), r.stdout + r.stderr)
+
+    # No override and nothing installed: the list next to the script's
+    # directory is read. An installed copy, when there is one, wins.
+    inst = os.path.join(tmp, "inst")
+    os.makedirs(os.path.join(inst, "bin"))
+    for name in ("sync-shared-md.sh", "_gc_project.sh"):
+        shutil.copy(os.path.join(os.path.dirname(SCRIPT), name), os.path.join(inst, "bin", name))
+    shutil.copy(optout, os.path.join(inst, "shared-optout.txt"))
+    inst_script = os.path.join(inst, "bin", "sync-shared-md.sh")
     empty_home = os.path.join(tmp, "empty-home")
     os.mkdir(empty_home)
-    shipped = {k: v for k, v in env.items() if k != "SHARED_OPTOUT"}
-    shipped["HOME"] = empty_home
-    ear = fossil_checkout("ear-worm")
-    r = run("--check", os.path.join(ear, "CLAUDE.md"), env=shipped)
-    check("the shipped list is the fallback, and it opts ear-worm out",
+    bare = {k: v for k, v in env.items() if k != "SHARED_OPTOUT"}
+    bare["HOME"] = empty_home
+    r = run("--check", fossil_file, env=bare, script=inst_script)
+    check("with nothing installed, the list beside the script's directory is read",
           r.returncode == 0 and r.stdout.startswith("opted-out: "), r.stdout + r.stderr)
-    # An installed copy wins over the shipped one.
     os.mkdir(os.path.join(empty_home, ".claude"))
     shutil.copy(nobody, os.path.join(empty_home, ".claude", "shared-optout.txt"))
-    r = run("--check", os.path.join(ear, "CLAUDE.md"), env=shipped)
-    check("an installed list is read before the shipped one",
-          r.returncode == 2 and r.stdout.startswith("absent: "), r.stdout + r.stderr)
+    r = run("--check", fossil_file, env=bare, script=inst_script)
+    check("an installed list is read before the one beside the script",
+          r.returncode == 1 and r.stdout.startswith("missing: "), r.stdout + r.stderr)
+
+# The list this repo ships exists and holds one bare name per line. Which names
+# it holds is policy, not something a test should pin.
+shipped_list = os.path.join(REPO_DIR, "workflow", "shared-optout.txt")
+check("the shipped opt-out list exists", os.path.isfile(shipped_list))
+if os.path.isfile(shipped_list):
+    with open(shipped_list) as f:
+        names = [ln.split("#", 1)[0].strip() for ln in f]
+    names = [n for n in names if n]
+    check("every entry in the shipped list is one bare directory name",
+          all(re.fullmatch(r"[A-Za-z0-9._-]+", n) for n in names), str(names))
 
 print()
 if failures:

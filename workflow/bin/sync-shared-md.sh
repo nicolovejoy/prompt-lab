@@ -65,7 +65,7 @@ OPTOUT=unknown
 OPTOUT_PROJECT=""
 OPTOUT_WHY=""
 resolve_optout() {
-    local dir abs rc=0
+    local dir abs real link parent hops rc=0
     if [ ! -f "$OPTOUT_LIST" ] || [ ! -r "$OPTOUT_LIST" ]; then
         OPTOUT_WHY="no readable file at $OPTOUT_LIST"
         return 0
@@ -77,14 +77,42 @@ resolve_optout() {
     # shellcheck source=/dev/null
     . "$SCRIPT_DIR/_gc_project.sh"
 
-    # The resolver walks up from an absolute path. A directory that does not
-    # exist yet (--apply would create it) is made absolute as written.
-    dir="$(dirname "$TARGET")"
-    if abs="$(cd "$dir" 2>/dev/null && pwd)"; then
-        dir="$abs"
-    else
-        case "$dir" in /*) ;; *) dir="$PWD/$dir" ;; esac
+    # Name the repository the write would really land in, not the path as
+    # typed: a symlink to an opted-out checkout, or a CLAUDE.md that is a
+    # symlink into one, must not get past the list. Follow the file's own
+    # links first (a dangling one too: --apply would create its destination).
+    real="$TARGET"
+    hops=0
+    while [ -L "$real" ]; do
+        hops=$((hops + 1))
+        if [ "$hops" -gt 40 ]; then
+            OPTOUT_WHY="too many symbolic links at $TARGET"
+            return 0
+        fi
+        link="$(readlink "$real")" || link=""
+        if [ -z "$link" ]; then
+            OPTOUT_WHY="could not read the symbolic link at $real"
+            return 0
+        fi
+        case "$link" in
+            /*) real="$link" ;;
+            *)  real="$(dirname "$real")/$link" ;;
+        esac
+    done
+    # Then the directory, with its links resolved (pwd -P). One that does not
+    # exist yet (--apply would create it) is named by its nearest existing
+    # parent.
+    dir="$(dirname "$real")"
+    while [ ! -d "$dir" ]; do
+        parent="$(dirname "$dir")"
+        [ "$parent" = "$dir" ] && break
+        dir="$parent"
+    done
+    if ! abs="$(cd "$dir" 2>/dev/null && pwd -P)"; then
+        OPTOUT_WHY="could not resolve the directory holding $TARGET"
+        return 0
     fi
+    dir="$abs"
     # .claude/CLAUDE.md belongs to the repository above it. Git and the Fossil
     # walk find that on their own; the resolver's last fallback, the directory
     # name, would not.

@@ -11,6 +11,15 @@ Three things the build added to the design below:
 - `unknown` carries its reason in brackets, and the fleet prints that line
   for each member in place of a bare `unknown`.
 - `scripts/test_sync_shared_md.py` now runs in CI. It did not before.
+- The name is taken from where the write would land: the target's own
+  symbolic links are followed and its directory is resolved with `pwd -P`.
+  Review found that a symlink to a Fossil checkout otherwise got past the
+  list under its alias name.
+
+Known and left: with git failing for a reason other than "not a repository",
+the resolver falls back to the directory name, so a target in a subdirectory
+of an opted-out repository is not matched. The fleet and `/readup` only pass
+root-level files, so they cannot reach it.
 
 ## What was true before the build
 

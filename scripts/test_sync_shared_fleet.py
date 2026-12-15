@@ -197,6 +197,8 @@ with tempfile.TemporaryDirectory(prefix="shared-fleet-") as tmp:
 
 with tempfile.TemporaryDirectory(prefix="shared-fleet-lone-") as tmp:
     base = Path(tmp)
+    nobody = base / "nobody.txt"
+    nobody.write_text("# nobody\n")
     fleet_root = base / "src"
     lone = fleet_root / "lone"
     lone.mkdir(parents=True)
@@ -204,7 +206,8 @@ with tempfile.TemporaryDirectory(prefix="shared-fleet-lone-") as tmp:
     canonical = base / "canonical.md"
     canonical.write_text("## Shared conventions\n\n- Original rule\n")
     env = dict(os.environ, CLAUDE_MD_SHARED=str(canonical),
-               SHARED_FLEET_ROOT=str(fleet_root), SYNC_SHARED_MD=str(SYNC))
+               SHARED_FLEET_ROOT=str(fleet_root), SYNC_SHARED_MD=str(SYNC),
+               SHARED_OPTOUT=str(nobody))
     empty = subprocess.run([str(FLEET), "--check", str(base / "bin-less")],
                            env=env, capture_output=True, text=True)
     check("a missing root exits 2", empty.returncode == 2, empty.stderr)
@@ -250,11 +253,14 @@ with tempfile.TemporaryDirectory(prefix="shared-fleet-empty-") as tmp:
 
 with tempfile.TemporaryDirectory(prefix="shared-fleet-fossil-") as tmp:
     base = Path(tmp)
+    nobody = base / "nobody.txt"
+    nobody.write_text("# nobody\n")
     fleet_root = base / "src"
     canonical = base / "canonical.md"
     canonical.write_text("## Shared conventions\n\n- Original rule\n")
     env = dict(os.environ, CLAUDE_MD_SHARED=str(canonical),
-               SHARED_FLEET_ROOT=str(fleet_root), SYNC_SHARED_MD=str(SYNC))
+               SHARED_FLEET_ROOT=str(fleet_root), SYNC_SHARED_MD=str(SYNC),
+               SHARED_OPTOUT=str(nobody))
     # A root holding only a Fossil checkout is a real fleet, not an empty one.
     only = fleet_root / "only-fossil"
     only.mkdir(parents=True)
@@ -308,6 +314,8 @@ with tempfile.TemporaryDirectory(prefix="shared-fleet-optout-") as tmp:
     (loud / ".fslckout").write_text("")
     (loud / "CLAUDE.md").write_text("# loud\n")
     quiet_text = (quiet / "CLAUDE.md").read_bytes()
+    # A second name for the opted-out checkout must not get the block in.
+    (fleet_root / "alias").symlink_to(quiet)
 
     # Opted-out is not a problem: the run exits 0.
     applied = subprocess.run([str(FLEET), "--apply"], env=env, capture_output=True, text=True)
@@ -316,6 +324,8 @@ with tempfile.TemporaryDirectory(prefix="shared-fleet-optout-") as tmp:
           and "quiet\tCLAUDE.md\topted-out\tfossil\n" in applied.stdout
           and "loud\tCLAUDE.md\tmissing -> updated\tfossil\n" in applied.stdout,
           applied.stdout + applied.stderr)
+    check("a symlink to an opted-out member is opted-out too",
+          "alias\tCLAUDE.md\topted-out\tfossil\n" in applied.stdout, applied.stdout)
     check("the opted-out member's file is untouched",
           (quiet / "CLAUDE.md").read_bytes() == quiet_text)
 
