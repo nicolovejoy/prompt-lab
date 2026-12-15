@@ -201,12 +201,18 @@ if [ -d "$HANDOFF_DIR/.git" ]; then
       || date -d "${HANDOFF_HEADLINE_DAYS} days ago" '+%Y-%m-%d')"
     HANDOFF_STALE_CUTOFF="$(date -v-"${HANDOFF_STALE_DAYS}"d '+%Y-%m-%d' 2>/dev/null \
       || date -d "${HANDOFF_STALE_DAYS} days ago" '+%Y-%m-%d')"
-    HANDOFF_ASKS=""; HANDOFF_QUIET=""; HANDOFF_STALE_ANY=""
+    HANDOFF_ASKS=""; HANDOFF_QUIET=""; HANDOFF_STALE_ANY=""; HANDOFF_UNREAD=""
     for f in $MATCHED; do
       # Only `### ` lines inside `## Active`; date is the first token after `### `.
       # A header inside a code fence is body text. Same rule as active_headlines
       # in handoff.sh, so what is counted here is what `archive` can close.
       HEADLINES="$(awk '/^[ \t]*(```|~~~)/{fence=!fence;next} fence{next} /^## Active/{a=1;next} /^## /{a=0} a && /^### /' "$f")"
+      # A fence that is never closed hides every header after it. That is
+      # "could not read", never "no entries": name the channel and count nothing.
+      if awk '/^[ \t]*(```|~~~)/{fence=!fence} END{exit fence ? 0 : 1}' "$f"; then
+        HANDOFF_UNREAD+="${HANDOFF_UNREAD:+, }$(basename "$f" .md)"
+        continue
+      fi
       [ -n "$HEADLINES" ] || continue
       TOTAL="$(printf '%s\n' "$HEADLINES" | wc -l | tr -d ' ')"
       # substr($0,5,10) assumes `### YYYY-MM-DD …`; a `### ` line that doesn't
@@ -252,13 +258,15 @@ $SHOWN
         HANDOFF_QUIET+="${HANDOFF_QUIET:+, }$(basename "$f" .md) ($TOTAL active, $FRESH_N newer than ${HANDOFF_HEADLINE_DAYS}d$STALE_NOTE)"
       fi
     done
-    if [ -n "$HANDOFF_ASKS$HANDOFF_QUIET" ]; then
+    if [ -n "$HANDOFF_ASKS$HANDOFF_QUIET$HANDOFF_UNREAD" ]; then
       CTX+="
 Cross-repo handoff (incoming headlines newer than ${HANDOFF_HEADLINE_DAYS}d, newest $HANDOFF_HEADLINE_MAX per channel; not shown: this repo's own notes and ones ending 'nothing needed' or 'no reply needed'):
 $HANDOFF_ASKS"
       [ -n "$HANDOFF_QUIET" ] && CTX+="No incoming headline newer than ${HANDOFF_HEADLINE_DAYS}d to show (older active entries are counted, not read) in: $HANDOFF_QUIET
 "
       CTX+="Read a channel's Active section only when acting on it: awk '/^## Active/{a=1} /^## Archived/{a=0} a' ~/src/.handoff/<channel>.md; reply via 'handoff.sh append'.
+"
+      [ -n "$HANDOFF_UNREAD" ] && CTX+="⚠️ Could not read (a code fence is never closed, so entries were NOT counted; fix the file in ~/src/.handoff): $HANDOFF_UNREAD
 "
       [ -n "$HANDOFF_STALE_ANY" ] && CTX+="Active entries older than ${HANDOFF_STALE_DAYS}d are counted above. Close what is finished: handoff.sh archive <channel>.md \"<date and subject>\" \"Resolved: <outcome>\".
 "

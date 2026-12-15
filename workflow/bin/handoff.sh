@@ -229,13 +229,16 @@ case "$cmd" in
     # and no autostash. A conflict is aborted and reported; any other failure
     # (offline, a dirty tree) falls through to the local copy, and sync_push
     # reports it after the commit.
+    pull_note=""
     if ! git_h pull --rebase --quiet 2>/dev/null; then
       if [ -d "$REPO/.git/rebase-merge" ] || [ -d "$REPO/.git/rebase-apply" ]; then
         git_h rebase --abort >/dev/null 2>&1 || true
         echo "CONFLICT: rebase failed before archiving. Resolve manually in $REPO. Nothing was archived." >&2; exit 3
       fi
+      pull_note="The pull before archiving failed (offline, or uncommitted changes in $REPO), so an entry posted from the other side may not be here yet."
     fi
-    if grep -q -e '^<<<<<<< ' -e '^>>>>>>> ' "$REPO/$file"; then
+    # Outside a code fence only: an entry may quote a conflict in a fenced block.
+    if awk '/^[ \t]*(```|~~~)/{fence=!fence;next} !fence && /^(<<<<<<<|>>>>>>>) /{found=1} END{exit found ? 0 : 1}' "$REPO/$file"; then
       echo "CONFLICT: $file holds merge conflict markers. Resolve them in $REPO first. Nothing was archived." >&2; exit 3
     fi
     heads="$(active_headlines "$REPO/$file")" || {
@@ -252,6 +255,7 @@ case "$cmd" in
         if [ "$n" -eq 0 ]; then
           echo "handoff: no Active entry in $file matches \"$match\". Active entries:" >&2
           printf '%s\n' "$heads" | cut -f2- >&2
+          [ -n "$pull_note" ] && echo "$pull_note" >&2
         else
           echo "handoff: \"$match\" matches $n Active entries in $file; name one:" >&2
           printf '%s\n' "$hits" | cut -f2- >&2

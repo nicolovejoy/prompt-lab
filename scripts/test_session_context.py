@@ -229,6 +229,14 @@ with tempfile.TemporaryDirectory() as td:
     check("fence: a quoted headline is not an entry, and entries after it still count",
           "3 active entries, 2 newer than 30d, 1 incoming, 1 older than 14d" in out_s
           and "FENCED_HEADLINE" not in out_s, out_s[-900:])
+    # A fence that is never closed: the channel is named as unreadable, never
+    # dropped and never counted.
+    channel.write_text(original.replace(
+        "BODY_LINE_MUST_NOT_APPEAR_ONE\n", "BODY_LINE_MUST_NOT_APPEAR_ONE\n\n```\nnever closed\n", 1))
+    out_s = subprocess.run([CTX_SH], cwd=CHECKOUT, capture_output=True, text=True, env=env).stdout
+    check("unclosed fence: channel reported as could-not-read, not silent",
+          "Could not read" in out_s and f"peer-{project}" in out_s and "active entries" not in out_s,
+          out_s[-900:])
     channel.write_text(original)
 
     # M == 0: a channel with only stale entries still prints its header (with

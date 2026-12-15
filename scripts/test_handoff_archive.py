@@ -267,6 +267,8 @@ sb = Sandbox()
 shutil.rmtree(sb.remote)
 r = sb.run(sb.a, "archive", CHANNEL, "FIRST subject", "Resolved: offline close.")
 check("offline: exit 4", r.returncode == 4, f"rc={r.returncode} {r.stderr[-200:]}")
+r2 = sb.run(sb.a, "archive", CHANNEL, "NO SUCH ENTRY", "Resolved: x.")
+check("offline, no match: says the pull failed", r2.returncode == 64 and "pull before archiving failed" in r2.stderr, r2.stderr)
 check("offline: says the change is kept", "kept" in r.stderr, r.stderr)
 check("offline: archive is in the file", "Resolved: offline close." in sb.text(sb.a))
 check("offline: and committed",
@@ -293,6 +295,13 @@ before = sb.text(sb.a)
 r = sb.run(sb.a, "archive", CHANNEL, "FIRST subject", "Resolved: x.")
 check("conflict markers: exit 3", r.returncode == 3, f"rc={r.returncode} {r.stderr[-200:]}")
 check("conflict markers: file unchanged", sb.text(sb.a) == before)
+sb.close()
+
+# Conflict markers quoted inside a code fence are body text, not a conflict.
+sb = Sandbox(baseline=BASELINE.replace(
+    "Third body.", "Third body.\n\n```\n<<<<<<< HEAD\nquoted\n>>>>>>> theirs\n```"))
+r = sb.run(sb.a, "archive", CHANNEL, "THIRD subject", "Resolved: quoted markers are fine.")
+check("fenced conflict markers: archived", r.returncode == 0, f"rc={r.returncode} {r.stderr[-200:]}")
 sb.close()
 
 # The pull itself conflicts: both clones changed the same line. The rebase is
