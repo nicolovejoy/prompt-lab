@@ -24,12 +24,18 @@ with tempfile.TemporaryDirectory(prefix="shared-fleet-") as tmp:
     fleet_root.mkdir()
     canonical = base / "canonical.md"
     canonical.write_text("## Shared conventions\n\n- Original rule\n")
+    optout = base / "shared-optout.txt"
+    optout.write_text("# opted out\nquiet-git\nquiet-fossil\n")
+    nobody = base / "nobody.txt"
+    nobody.write_text("# nobody\n")
     env = dict(
         os.environ,
         CLAUDE_MD_SHARED=str(canonical),
         SHARED_FLEET_ROOT=str(fleet_root),
         SYNC_SHARED_MD=str(SYNC),
+        SHARED_OPTOUT=str(optout),
     )
+    seed_env = dict(env, SHARED_OPTOUT=str(nobody))
 
     def repo(name):
         path = fleet_root / name
@@ -73,6 +79,16 @@ with tempfile.TemporaryDirectory(prefix="shared-fleet-") as tmp:
                    env=env, check=True, capture_output=True, text=True)
     (fossil_missing / "CLAUDE.md").write_text("# Fossil, no block\n")
     (fossil_old / "CLAUDE.md").write_text("# Old-style marker\n")
+    # Opted-out members: a git one with no block, a Fossil one whose block
+    # will be behind. Neither is ever written to.
+    quiet_git = repo("quiet-git")
+    (quiet_git / "CLAUDE.md").write_text("# quiet-git, its own rules\n")
+    quiet_fossil = fleet_root / "quiet-fossil"
+    quiet_fossil.mkdir()
+    (quiet_fossil / ".fslckout").write_text("")
+    (quiet_fossil / "CLAUDE.md").write_text("# quiet-fossil\n")
+    subprocess.run([str(SYNC), "--apply", str(quiet_fossil / "CLAUDE.md")],
+                   env=seed_env, check=True, capture_output=True, text=True)
     # A marker only counts if it is a file, as in _gc_project.sh.
     fossil_dir_marker = fleet_root / "fossil-dir-marker"
     (fossil_dir_marker / ".fslckout").mkdir(parents=True)
@@ -121,10 +137,22 @@ with tempfile.TemporaryDirectory(prefix="shared-fleet-") as tmp:
     check("git members carry no fossil tag",
           "current\tCLAUDE.md\tcurrent\n" in audit.stdout
           and "behind\tCLAUDE.md\tbehind\n" in audit.stdout, audit.stdout)
+    check("dry-run reports an opted-out git member",
+          "quiet-git\tCLAUDE.md\topted-out\n" in audit.stdout, audit.stdout)
+    check("dry-run reports an opted-out Fossil member, tagged fossil",
+          "quiet-fossil\tCLAUDE.md\topted-out\tfossil\n" in audit.stdout, audit.stdout)
     check("dry-run changes no files", before == after)
 
+    quiet_before = {path: path.read_bytes()
+                    for path in (quiet_git / "CLAUDE.md", quiet_fossil / "CLAUDE.md")}
     applied = subprocess.run([str(FLEET), "--apply"], env=env,
                              capture_output=True, text=True)
+    check("apply reports opted-out members and does not update them",
+          "quiet-git\tCLAUDE.md\topted-out\n" in applied.stdout
+          and "quiet-fossil\tCLAUDE.md\topted-out\tfossil\n" in applied.stdout,
+          applied.stdout)
+    check("apply leaves opted-out members byte-identical",
+          all(path.read_bytes() == data for path, data in quiet_before.items()))
     check("apply updates verified behind block",
           "behind\tCLAUDE.md\tbehind -> updated" in applied.stdout)
     check("apply adds block to existing missing file",
@@ -169,6 +197,8 @@ with tempfile.TemporaryDirectory(prefix="shared-fleet-") as tmp:
 
 with tempfile.TemporaryDirectory(prefix="shared-fleet-lone-") as tmp:
     base = Path(tmp)
+    nobody = base / "nobody.txt"
+    nobody.write_text("# nobody\n")
     fleet_root = base / "src"
     lone = fleet_root / "lone"
     lone.mkdir(parents=True)
@@ -176,7 +206,8 @@ with tempfile.TemporaryDirectory(prefix="shared-fleet-lone-") as tmp:
     canonical = base / "canonical.md"
     canonical.write_text("## Shared conventions\n\n- Original rule\n")
     env = dict(os.environ, CLAUDE_MD_SHARED=str(canonical),
-               SHARED_FLEET_ROOT=str(fleet_root), SYNC_SHARED_MD=str(SYNC))
+               SHARED_FLEET_ROOT=str(fleet_root), SYNC_SHARED_MD=str(SYNC),
+               SHARED_OPTOUT=str(nobody))
     empty = subprocess.run([str(FLEET), "--check", str(base / "bin-less")],
                            env=env, capture_output=True, text=True)
     check("a missing root exits 2", empty.returncode == 2, empty.stderr)
@@ -222,11 +253,14 @@ with tempfile.TemporaryDirectory(prefix="shared-fleet-empty-") as tmp:
 
 with tempfile.TemporaryDirectory(prefix="shared-fleet-fossil-") as tmp:
     base = Path(tmp)
+    nobody = base / "nobody.txt"
+    nobody.write_text("# nobody\n")
     fleet_root = base / "src"
     canonical = base / "canonical.md"
     canonical.write_text("## Shared conventions\n\n- Original rule\n")
     env = dict(os.environ, CLAUDE_MD_SHARED=str(canonical),
-               SHARED_FLEET_ROOT=str(fleet_root), SYNC_SHARED_MD=str(SYNC))
+               SHARED_FLEET_ROOT=str(fleet_root), SYNC_SHARED_MD=str(SYNC),
+               SHARED_OPTOUT=str(nobody))
     # A root holding only a Fossil checkout is a real fleet, not an empty one.
     only = fleet_root / "only-fossil"
     only.mkdir(parents=True)
@@ -260,6 +294,54 @@ with tempfile.TemporaryDirectory(prefix="shared-fleet-fossil-") as tmp:
                            capture_output=True, text=True)
     check("a Fossil checkout is listed even when git itself is failing",
           "only-fossil\tCLAUDE.md\tabsent\tfossil\n" in nogit.stdout, nogit.stdout + nogit.stderr)
+
+with tempfile.TemporaryDirectory(prefix="shared-fleet-optout-") as tmp:
+    base = Path(tmp)
+    fleet_root = base / "src"
+    canonical = base / "canonical.md"
+    canonical.write_text("## Shared conventions\n\n- Original rule\n")
+    optout = base / "shared-optout.txt"
+    optout.write_text("quiet\n")
+    env = dict(os.environ, CLAUDE_MD_SHARED=str(canonical),
+               SHARED_FLEET_ROOT=str(fleet_root), SYNC_SHARED_MD=str(SYNC),
+               SHARED_OPTOUT=str(optout))
+    quiet = fleet_root / "quiet"
+    quiet.mkdir(parents=True)
+    (quiet / ".fslckout").write_text("")
+    (quiet / "CLAUDE.md").write_text("# quiet\n")
+    loud = fleet_root / "loud"
+    loud.mkdir()
+    (loud / ".fslckout").write_text("")
+    (loud / "CLAUDE.md").write_text("# loud\n")
+    quiet_text = (quiet / "CLAUDE.md").read_bytes()
+    # A second name for the opted-out checkout must not get the block in.
+    (fleet_root / "alias").symlink_to(quiet)
+
+    # Opted-out is not a problem: the run exits 0.
+    applied = subprocess.run([str(FLEET), "--apply"], env=env, capture_output=True, text=True)
+    check("an opted-out member does not fail the run",
+          applied.returncode == 0
+          and "quiet\tCLAUDE.md\topted-out\tfossil\n" in applied.stdout
+          and "loud\tCLAUDE.md\tmissing -> updated\tfossil\n" in applied.stdout,
+          applied.stdout + applied.stderr)
+    check("a symlink to an opted-out member is opted-out too",
+          "alias\tCLAUDE.md\topted-out\tfossil\n" in applied.stdout, applied.stdout)
+    check("the opted-out member's file is untouched",
+          (quiet / "CLAUDE.md").read_bytes() == quiet_text)
+
+    # A list that cannot be read: every member is "could not check", the run
+    # fails, and nothing is written.
+    canonical.write_text("## Shared conventions\n\n- New rule\n")
+    before = {path: path.read_bytes() for path in fleet_root.glob("*/*.md")}
+    gone = dict(env, SHARED_OPTOUT=str(base / "no-such-list.txt"))
+    blind = subprocess.run([str(FLEET), "--apply"], env=gone, capture_output=True, text=True)
+    after = {path: path.read_bytes() for path in fleet_root.glob("*/*.md")}
+    check("an unreadable opt-out list fails the run and says why on every member",
+          blind.returncode == 1
+          and "quiet\tCLAUDE.md\tunknown: could not read the opt-out list" in blind.stdout
+          and "loud\tCLAUDE.md\tunknown: could not read the opt-out list" in blind.stdout,
+          blind.stdout + blind.stderr)
+    check("an unreadable opt-out list writes nothing", before == after)
 
 if failures:
     sys.exit(f"{len(failures)} failures: {failures}")

@@ -1,0 +1,13 @@
+# Repositories that do not take the shared-conventions block.
+#
+# One name per line: the checkout's directory name, as workflow/bin/_gc_project.sh
+# resolves it. `#` starts a comment. Installed by copy to ~/.claude/shared-optout.txt.
+#
+# sync-shared-md.sh reports a listed repository as `opted-out` and refuses to
+# write to it; sync-shared-fleet.sh never applies to it; /readup says nothing.
+# A block already in a listed repository is left alone.
+#
+# Keep this file even when it lists nobody. A missing list is "could not
+# check", and every sync refuses until it is back.
+
+ear-worm    # asked 2026-12-04: its co-builder's own rules conflict with the block

@@ -84,6 +84,10 @@ done
 # repo) to materialize the block into each CLAUDE.md.
 install_file "$REPO_DIR/workflow/claude-md-shared.md" "$HOME/.claude/claude-md-shared.md" "claude-md-shared.md"
 echo "Copied conventions source: claude-md-shared.md → $HOME/.claude/"
+# The opt-out list: repositories that never get the block. sync-shared-md.sh
+# reads this copy and refuses to write anywhere while it is missing.
+install_file "$REPO_DIR/workflow/shared-optout.txt" "$HOME/.claude/shared-optout.txt" "shared-optout.txt"
+echo "Copied conventions opt-out list: shared-optout.txt → $HOME/.claude/"
 echo ""
 
 # --- shared shell config ---

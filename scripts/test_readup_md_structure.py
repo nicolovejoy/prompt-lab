@@ -53,6 +53,8 @@ check("readup reports incomplete public audit", "`incomplete`" in content)
 check("readup reports failed remote fetch", "REMOTE=error" in content)
 check("readup names the unchecked Fossil remote", "REMOTE=fossil-unchecked" in content)
 check("readup never trims CLAUDE.md itself", "Never trim during readup" in content)
+check("readup stays silent for a repository that opted out of the shared block",
+      "`skip` / `opted-out` → silent" in content)
 check("readup is materially smaller", len(content) < 9000, f"{len(content)} bytes")
 
 # Table-drift guard: every KEY the script can emit must be named in readup.md's

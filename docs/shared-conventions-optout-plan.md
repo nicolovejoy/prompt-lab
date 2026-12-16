@@ -1,9 +1,27 @@
 # Opt-out from the shared-conventions sync: plan
 
-Written 2026-12-12. Not built. Asked for by ear-worm on 2026-12-04: its
+Written 2026-12-12. Built 2026-12-14 (steps 1 to 4); steps 5 to 7 are owed
+until `./workflow/install.sh` has run. Asked for by ear-worm on 2026-12-04: its
 co-builder gets rules from the shared block that conflict with his own.
 
-## What is true today
+Three things the build added to the design below:
+
+- `SHARED_OPTOUT=/path` overrides the list, as `CLAUDE_MD_SHARED` does the
+  block. The tests use it so no result depends on the installed list.
+- `unknown` carries its reason in brackets, and the fleet prints that line
+  for each member in place of a bare `unknown`.
+- `scripts/test_sync_shared_md.py` now runs in CI. It did not before.
+- The name is taken from where the write would land: the target's own
+  symbolic links are followed and its directory is resolved with `pwd -P`.
+  Review found that a symlink to a Fossil checkout otherwise got past the
+  list under its alias name.
+
+Known and left: with git failing for a reason other than "not a repository",
+the resolver falls back to the directory name, so a target in a subdirectory
+of an opted-out repository is not matched. The fleet and `/readup` only pass
+root-level files, so they cannot reach it.
+
+## What was true before the build
 
 - `sync-shared-md.sh --check` on ear-worm's `CLAUDE.md` prints `missing`, so
   every `/readup` there offers the apply command.
