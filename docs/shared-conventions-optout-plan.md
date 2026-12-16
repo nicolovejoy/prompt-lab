@@ -1,7 +1,7 @@
 # Opt-out from the shared-conventions sync: plan
 
-Written 2026-12-12. Built 2026-12-14 (steps 1 to 4); steps 5 to 7 are owed
-until `./workflow/install.sh` has run. Asked for by ear-worm on 2026-12-04: its
+Written 2026-12-12. Built 2026-12-14, merged, installed and checked 2026-12-15.
+Nothing owed here. Asked for by ear-worm on 2026-12-04: its
 co-builder gets rules from the shared block that conflict with his own.
 
 Three things the build added to the design below:
