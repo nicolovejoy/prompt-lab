@@ -237,16 +237,29 @@ class _FakeStream:
         return self.resp
 
 
+def _resp(tool_input, *, stop_reason="tool_use", name="t", thinking=True,
+          input_tokens=1, output_tokens=2):
+    """A reply shaped like Sonnet 5.6's: a thinking block, then the call."""
+    import types
+    blocks = [types.SimpleNamespace(type="thinking", thinking="")] if thinking else []
+    if tool_input is None:
+        blocks.append(types.SimpleNamespace(type="text", text="Here it is."))
+    else:
+        blocks.append(types.SimpleNamespace(type="tool_use", name=name,
+                                            input=tool_input))
+    return types.SimpleNamespace(
+        content=blocks, stop_reason=stop_reason,
+        usage=types.SimpleNamespace(input_tokens=input_tokens,
+                                    output_tokens=output_tokens))
+
+
 @test("call_claude returns awake_ms alongside duration_ms")
 def test_call_claude_reports_awake():
     import types
 
     from claude_api import call_claude
 
-    resp = types.SimpleNamespace(
-        content=[types.SimpleNamespace(input={"ok": True})],
-        usage=types.SimpleNamespace(input_tokens=11, output_tokens=22),
-    )
+    resp = _resp({"ok": True}, input_tokens=11, output_tokens=22)
     client = types.SimpleNamespace(
         messages=types.SimpleNamespace(stream=lambda **kw: _FakeStream(resp)))
 
@@ -276,9 +289,7 @@ def test_call_claude_uses_streaming():
 
     def stream(**kw):
         seen.update(kw)
-        return _FakeStream(types.SimpleNamespace(
-            content=[types.SimpleNamespace(input={"streamed": True})],
-            usage=types.SimpleNamespace(input_tokens=1, output_tokens=2)))
+        return _FakeStream(_resp({"streamed": True}))
 
     client = types.SimpleNamespace(messages=types.SimpleNamespace(stream=stream))
     got = call_claude(client, model="m", system="s", user_msg="u",
@@ -286,7 +297,10 @@ def test_call_claude_uses_streaming():
     assert got["parsed"] == {"streamed": True}, got
     assert got["input_tokens"] == 1 and got["output_tokens"] == 2, got
     assert seen["max_tokens"] == 16384 and seen["model"] == "m", seen
-    assert seen["tool_choice"] == {"type": "tool", "name": "t"}, seen
+    # Sonnet 5.6 answers a forced tool_choice with a 400, so the tool is asked
+    # for in the message instead.
+    assert seen["tool_choice"]["type"] == "auto", seen
+    assert "calling the t tool" in seen["messages"][0]["content"], seen
 
 
 class _DroppingStream(_FakeStream):
@@ -310,10 +324,7 @@ def test_call_claude_retries_dropped_stream():
 
     import claude_api
 
-    resp = types.SimpleNamespace(
-        content=[types.SimpleNamespace(input={"ok": True})],
-        usage=types.SimpleNamespace(input_tokens=1, output_tokens=2))
-    streams = [_DroppingStream(None), _FakeStream(resp)]
+    streams = [_DroppingStream(None), _FakeStream(_resp({"ok": True}))]
     client = types.SimpleNamespace(
         messages=types.SimpleNamespace(stream=lambda **kw: streams.pop(0)))
 
@@ -351,6 +362,48 @@ def test_call_claude_dropped_stream_gives_up():
         pass
     finally:
         claude_api.time.sleep = saved_sleep
+
+
+def _call_with(responses):
+    """call_claude against canned replies; returns (result or error, log)."""
+    import types
+
+    import claude_api
+
+    queue = list(responses)
+    client = types.SimpleNamespace(messages=types.SimpleNamespace(
+        stream=lambda **kw: _FakeStream(queue.pop(0))))
+    saved_sleep = claude_api.time.sleep
+    claude_api.time.sleep = lambda s: None
+    out = io.StringIO()
+    try:
+        with redirect_stdout(out):
+            got = claude_api.call_claude(client, model="m", system="s",
+                                         user_msg="u", tool={"name": "t"})
+    except claude_api.NoToolCallError as e:
+        got = e
+    finally:
+        claude_api.time.sleep = saved_sleep
+    return got, out.getvalue()
+
+
+@test("call_claude retries a reply that never called the tool")
+def test_call_claude_retries_missing_tool_call():
+    got, log = _call_with([_resp(None, stop_reason="end_turn"),
+                           _resp({"ok": True})])
+    assert got["parsed"] == {"ok": True}, got
+    assert "stop_reason=end_turn" in log, log
+
+
+@test("call_claude never returns a call cut off before it finished")
+def test_call_claude_refuses_unfinished_call():
+    import claude_api
+
+    for reason in ("max_tokens", "schema_enforcement_failed", "refusal"):
+        got, log = _call_with([_resp({"half": 1}, stop_reason=reason)] * 3)
+        assert isinstance(got, claude_api.NoToolCallError), (reason, got)
+        assert f"stop_reason={reason}" in str(got), got
+        assert "giving up" in log, log
 
 
 @test("clocks: both nightly readers still surface the sleep diagnostic")

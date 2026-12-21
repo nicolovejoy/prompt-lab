@@ -43,7 +43,7 @@ def get_client(**kwargs) -> Anthropic:
 
 
 HAIKU = "claude-haiku-4-5-20251001"
-SONNET = "claude-sonnet-4-6"
+SONNET = "claude-sonnet-5-6"
 OPUS = "claude-opus-4-6"
 OPUS_47 = "claude-opus-4-7"
 OPUS_55 = "claude-opus-5-5"
@@ -81,8 +81,29 @@ def describe_elapsed(wall_s: float, awake_s: float) -> str:
             f"the wall figure is not API latency")
 
 
+class NoToolCallError(RuntimeError):
+    """The model finished without a usable call to the tool it was given."""
+
+
+def _tool_input(resp, tool_name: str) -> dict:
+    """The tool call's arguments, or NoToolCallError saying what came instead.
+
+    Only a `tool_use` stop is trusted: one cut off at max_tokens, or stopped
+    with schema_enforcement_failed, can carry a half-written call. Blocks are
+    matched by type because a thinking block normally comes first.
+    """
+    if resp.stop_reason == "tool_use":
+        for block in resp.content:
+            if block.type == "tool_use" and block.name == tool_name:
+                return block.input
+    raise NoToolCallError(
+        f"no usable {tool_name} call: stop_reason={resp.stop_reason}, "
+        f"blocks={[b.type for b in resp.content]}, "
+        f"output_tokens={resp.usage.output_tokens}")
+
+
 def call_claude(client: Anthropic, *, model: str, system: str, user_msg: str,
-                tool: dict, max_tokens: int = 1024, max_retries: int = 3) -> dict:
+                tool: dict, max_tokens: int = 16384, max_retries: int = 3) -> dict:
     """Call Claude API with tool use for structured output.
 
     Returns {parsed, input_tokens, output_tokens, duration_ms, awake_ms, model}.
@@ -108,7 +129,13 @@ def call_claude(client: Anthropic, *, model: str, system: str, user_msg: str,
     2026-10-28 the server cut the review stream ~60s in and the job died on
     attempt 1/3. httpx.TransportError is therefore retried alongside the SDK's
     connection errors.
+
+    Sonnet 5.6 rejects a forced tool_choice and always thinks first, so the
+    tool is asked for in the message rather than forced, and an answer without
+    a usable call is retried like a dropped connection. Thinking counts toward
+    max_tokens, which is why the default is far above the size of any answer.
     """
+    request = f"{user_msg}\n\nAnswer by calling the {tool['name']} tool."
     for attempt in range(max_retries):
         try:
             t0, m0 = time.time(), time.monotonic()
@@ -120,16 +147,17 @@ def call_claude(client: Anthropic, *, model: str, system: str, user_msg: str,
                 model=model,
                 max_tokens=max_tokens,
                 system=system,
-                messages=[{"role": "user", "content": user_msg}],
+                messages=[{"role": "user", "content": request}],
                 tools=[tool],
-                tool_choice={"type": "tool", "name": tool["name"]},
+                tool_choice={"type": "auto", "disable_parallel_tool_use": True},
             ) as stream:
                 resp = stream.get_final_message()
             wall_s, awake_s = time.time() - t0, time.monotonic() - m0
+            parsed = _tool_input(resp, tool["name"])
             print(f"  call_claude ok in {describe_elapsed(wall_s, awake_s)}",
                   flush=True)
             return {
-                "parsed": resp.content[0].input,
+                "parsed": parsed,
                 "input_tokens": resp.usage.input_tokens,
                 "output_tokens": resp.usage.output_tokens,
                 "duration_ms": int(wall_s * 1000),
@@ -143,15 +171,16 @@ def call_claude(client: Anthropic, *, model: str, system: str, user_msg: str,
                 time.sleep(wait)
             else:
                 raise
-        except (APITimeoutError, APIConnectionError, httpx.TransportError) as e:
+        except (APITimeoutError, APIConnectionError, httpx.TransportError,
+                NoToolCallError) as e:
             elapsed = describe_elapsed(time.time() - t0, time.monotonic() - m0)
             if attempt < max_retries - 1:
                 wait = 2 ** (attempt + 1)
-                print(f"  {type(e).__name__} after {elapsed}, "
+                print(f"  {type(e).__name__} after {elapsed} ({e}), "
                       f"retrying in {wait}s...", flush=True)
                 time.sleep(wait)
             else:
-                print(f"  {type(e).__name__} after {elapsed}, giving up.",
+                print(f"  {type(e).__name__} after {elapsed} ({e}), giving up.",
                       flush=True)
                 raise
 

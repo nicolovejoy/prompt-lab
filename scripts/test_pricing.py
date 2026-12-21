@@ -350,7 +350,7 @@ def _():
     import claude_api
     assert not hasattr(claude_api, "PRICING")
     # Model id constants stay.
-    assert claude_api.SONNET == "claude-sonnet-4-6"
+    assert claude_api.SONNET == "claude-sonnet-5-6"
     assert claude_api.OPUS == "claude-opus-4-6"
 
 

@@ -434,7 +434,7 @@ def main():
     activity_week = _activity(weekly_summaries)
     for attempt in range(1, REVIEW_ATTEMPTS + 1):
         result = call_claude(client, model=SONNET, system=system, user_msg=user_msg,
-                             tool=REVIEW_TOOL, max_tokens=16384)
+                             tool=REVIEW_TOOL, max_tokens=32768)
         try:
             subject, html, text = render_review(
                 result["parsed"], today_str, is_weekly, review_day=w["review_day"],
