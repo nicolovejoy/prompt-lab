@@ -26,7 +26,7 @@ Trimmed 2026-11-14; the long version is this file's git history.
 - photomirande: the accountant answered (2026-12-11). Nico gets an EIN as an individual, no LLC. Nico owes the application and then the number to photomirande, which holds the Meta verification and rename until it arrives.
 - Two Pi leftovers, filed in `~/src/.handoff`: a laptop SSH key into Home Assistant's add-on, and repointing hardcoded `192.168.5.34` to `homeassistant.local`. See `pi-inventory.md`.
 - Tideline needs its own `tideline`-scoped Garm consumer key.
-- ear-worm: opted out of the shared-conventions block, live 2026-12-15 (`workflow/shared-optout.txt`). It owes the untracked `CLAUDE.local.md` that gives Nico's own sessions there the rules; asked by handoff the same day.
+- ear-worm: opted out of the shared-conventions block, live 2026-12-15 (`workflow/shared-optout.txt`). Its untracked `CLAUDE.local.md` (one `@import` of the shared file) gives Nico's own sessions there the rules; in place 2026-12-21. It stays out of `ignore-glob`, which is versioned.
 
 ## Garm
 
