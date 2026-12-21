@@ -251,6 +251,7 @@ esac
           "REMOTE=fossil-error" in out and "hunter2" not in out, out)
     unread = {
         "SQL error with exit 0": dict(FAKE_FSL_COUNTS="Error: in prepare, no such table: unsent"),
+        "a warning before the counts": dict(FAKE_FSL_COUNTS="warning: odd thing\n1 0 0"),
         "check-in not in the repository": dict(FAKE_FSL_COUNTS="0 -1 0"),
         "leaves in an unknown format": dict(FAKE_FSL_LEAVES="some future format"),
         "no checkout hash": dict(FAKE_FSL_HERE=""),
@@ -284,10 +285,10 @@ esac
             subprocess.run(["fossil", *args], cwd=where, env=real_env, check=True,
                            stdin=subprocess.DEVNULL, capture_output=True, text=True)
 
-        def commit(where, name):
+        def commit(where, name, *extra):
             (where / name).write_text(name)
             fossil(where, "add", name)
-            fossil(where, "commit", "-m", name, "--no-warnings", "--allow-fork")
+            fossil(where, "commit", "-m", name, "--no-warnings", "--allow-fork", *extra)
 
         def real_remote(where):
             text = subprocess.run([str(SCRIPT)], cwd=where, env=real_env, capture_output=True,
@@ -302,6 +303,11 @@ esac
         mine, theirs = lab / "mine", lab / "theirs"
         out = real_remote(mine)
         check("real Fossil: clean", out == "REMOTE=fossil branch=trunk behind=0 unsent=0\n", out)
+        commit(theirs, "side", "--branch", "side")
+        out = real_remote(mine)
+        check("real Fossil: a side branch is a leaf, not something to update to",
+              "behind=0 unsent=0\nLEAVES:\n" in out and "] side (user" in out, out)
+        fossil(theirs, "update", "trunk")
         commit(theirs, "one")
         out = real_remote(mine)
         check("real Fossil: behind, and the working files are untouched",

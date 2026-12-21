@@ -23,7 +23,7 @@ Read its output, then continue: registration and remote checks are still require
    `/handoff`. Empty output or a failed registration is an error: report it,
    never guess another window's session. Repeating registration in the same
    scoped conversation returns the same row.
-2. Run the bundled read-only checks (fetch, branch tracking, worktrees, resync marker, CLAUDE.md conventions drift and size, handoff flush, CI, public drift) in ONE call: `~/.claude/bin/readup-checks.sh`. It never pulls or modifies the tree. Interpret its output with the table under "Interpreting readup-checks" below.
+2. Run the bundled read-only checks (fetch, branch tracking, worktrees, resync marker, CLAUDE.md conventions drift and size, handoff flush, CI, public drift) in ONE call: `~/.claude/bin/readup-checks.sh`. It fetches but never merges or modifies the tree. Interpret its output with the table under "Interpreting readup-checks" below.
 3. CLAUDE.md is already in your context: use it for Next Steps and conventions and do not read the file again. Read it only if it is not there.
 4. Other agents on this repo: if the `ListAgents` tool is available, call it and flag any other local or cloud session whose name/task suggests this repo (a cloud agent's work won't show in `git status` at all until it pushes). `ListAgents` missing or erroring → skip silently, never block session start.
 
