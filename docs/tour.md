@@ -41,7 +41,7 @@ Claude Code runs on an event, configured in `~/.claude/settings.json`.
 - `session-start.sh` adds context before the first prompt.
 - `log-prompt.sh` records every prompt.
 - `block-secrets.sh` stops a command before it runs. Its test file,
-  `test-block-secrets.sh`, and the notes in [current work](current-work.md)
+  `test-block-secrets.sh`, and the notes in [settled decisions](settled.md)
   show what a command hook can and cannot enforce.
 
 Use a hook for anything that must happen every time. An instruction in

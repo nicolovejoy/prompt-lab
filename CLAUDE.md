@@ -194,6 +194,7 @@ Reasons: `docs/settled.md`. Read the entry before proposing a change.
 - Resend stays on Pro; `musicforge.org`'s SPF is extended, never replaced.
 - Garm is active and its sunset is cancelled; this dashboard stays `GARM_GATING` off.
 - Codex is retired; don't re-add a second agent path without a new decision.
+- `block-secrets.sh` does not parse quotes, and what it lets through is accepted.
 
 <!-- SHARED-CONVENTIONS:BEGIN v=ca40cc916ccf — auto-managed, do not edit here; source: prompt-lab/workflow/claude-md-shared.md (edit + re-sync) -->
 ## Shared conventions
