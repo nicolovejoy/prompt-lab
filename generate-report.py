@@ -22,6 +22,7 @@ REPORTS_DIR = Path.home() / ".claude" / "state" / "prompt-lab" / "reports"
 
 REPORT_TOOL = {
     "name": "generate_report",
+    "strict": True,
     "description": "Generate the Markdown work review report.",
     "input_schema": {
         "type": "object",
@@ -29,6 +30,7 @@ REPORT_TOOL = {
             "markdown": {"type": "string", "description": "Full Markdown report content"},
         },
         "required": ["markdown"],
+        "additionalProperties": False,
     },
 }
 
@@ -169,7 +171,7 @@ def main():
 
     client = get_client()
     result = call_claude(client, model=SONNET, system=system, user_msg=user_msg,
-                         tool=REPORT_TOOL, max_tokens=16384)
+                         tool=REPORT_TOOL, max_tokens=32768)
 
     markdown = result["parsed"].get("markdown", "")
 

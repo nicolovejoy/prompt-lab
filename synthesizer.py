@@ -35,6 +35,7 @@ def prompt_version(system: str, tool: dict) -> str:
 
 SUMMARY_TOOL = {
     "name": "generate_summary",
+    "strict": True,
     "description": "Generate a daily summary of the developer's work.",
     "input_schema": {
         "type": "object",
@@ -47,6 +48,7 @@ SUMMARY_TOOL = {
             },
         },
         "required": ["summary", "key_decisions"],
+        "additionalProperties": False,
     },
 }
 
@@ -154,6 +156,7 @@ Focus on WHAT was done and WHY, not low-level details. Be concise."""
 
 WEEKLY_ROLLUP_TOOL = {
     "name": "generate_weekly_rollup",
+    "strict": True,
     "description": "Generate a weekly rollup from daily summaries.",
     "input_schema": {
         "type": "object",
@@ -166,6 +169,7 @@ WEEKLY_ROLLUP_TOOL = {
             },
         },
         "required": ["narrative", "highlights"],
+        "additionalProperties": False,
     },
 }
 
@@ -255,6 +259,7 @@ Focus on progress, decisions, and direction — not individual tasks."""
 
 PROJECT_STATE_TOOL = {
     "name": "generate_project_state",
+    "strict": True,
     "description": "Generate a concise project state summary.",
     "input_schema": {
         "type": "object",
@@ -265,6 +270,7 @@ PROJECT_STATE_TOOL = {
             },
         },
         "required": ["state_summary"],
+        "additionalProperties": False,
     },
 }
 
