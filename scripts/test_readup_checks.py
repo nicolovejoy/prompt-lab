@@ -195,14 +195,74 @@ exit "${FAKE_AUDIT_RC:-0}"
     check("outside repo skips CI and public audit",
           "CI_PROBE=skip" in outside and "PUBLIC_DRIFT=skip" in outside)
     check("a plain directory is not a git repo", "REMOTE=not-a-git-repo\n" in outside, outside)
-    # A Fossil checkout is a project whose remote nothing here checks yet.
+    # A Fossil checkout, against a fake `fossil`. The outputs are copied from 2.28.
+    # The trap: `fossil pull` exits 0 and prints "Pull done" when it could not
+    # connect or was refused, and `fossil sql` exits 0 on an SQL error.
     (repo / "scripts/deep").mkdir()
     (repo / ".fslckout").write_text("")
-    result = subprocess.run([str(SCRIPT)], cwd=repo / "scripts/deep",
-                            env=dict(env, FAKE_OUTSIDE="1"), capture_output=True,
-                            text=True, timeout=10)
-    check("Fossil checkout: remote is reported unchecked, never clean",
-          "REMOTE=fossil-unchecked\n" in result.stdout, result.stdout)
+    executable("fossil", '''#!/bin/sh
+case "$1 $2" in
+  "remote ") echo "${FAKE_FSL_REMOTE:-https://nico@example.com/ear-worm}" ;;
+  "pull ") printf '%b\n' "${FAKE_FSL_PULL:-$FAKE_FSL_PULL_OK}"; exit "${FAKE_FSL_PULL_RC:-0}" ;;
+  "branch current") echo trunk ;;
+  "info ") echo "checkout:     $FAKE_FSL_HERE 2026-12-05 02:00:12 UTC" ;;
+  "sql --readonly") echo "${FAKE_FSL_COUNTS:-1 0 0}" ;;
+  "leaves -W") printf '%b\n' "$FAKE_FSL_LEAVES" ;;
+  *) echo "unexpected fossil call: $*" >&2; exit 9 ;;
+esac
+''')
+    here, there = "a" * 40, "b" * 40
+    pull_url = "Pull from https://nico@example.com/ear-worm\n"
+    pull_tail = "Pull done, wire bytes sent: 389  received: 4178  remote: 192.0.2.1"
+    leaf_here = f"   (1) 2026-12-05 02:00:12 [{here[:10]}] mine (user: nico tags: trunk)"
+    leaf_there = f"   (2) 2026-12-06 02:00:12 [{there[:10]}] theirs (user: bobby tags: trunk)"
+    fossil_base = dict(env, FAKE_OUTSIDE="1", FAKE_FSL_HERE=here,
+                       FAKE_FSL_LEAVES=leaf_here, FAKE_FSL_PULL_OK=pull_url
+                       + "Round-trips: 1   Artifacts sent: 0  received: 0\n" + pull_tail)
+
+    def fossil_probe(**extra):
+        return subprocess.run([str(SCRIPT)], cwd=repo / "scripts/deep",
+                              env=dict(fossil_base, **extra), capture_output=True,
+                              text=True, timeout=10).stdout
+
+    out = fossil_probe()
+    check("Fossil clean: branch, nothing behind, nothing unsent, no other leaf",
+          "REMOTE=fossil branch=trunk behind=0 unsent=0\nWORKTREES" in out, out)
+    out = fossil_probe(FAKE_FSL_COUNTS="1 1 0", FAKE_FSL_LEAVES=leaf_there)
+    check("Fossil behind: counted, and the newer leaf is shown",
+          "behind=1 unsent=0\nLEAVES:\n" in out and "theirs (user: bobby" in out, out)
+    out = fossil_probe(FAKE_FSL_COUNTS="1 0 2", FAKE_FSL_LEAVES=f"{leaf_here}\n{leaf_there}")
+    check("Fossil diverged: unsent artifacts and only the other leaf",
+          "behind=0 unsent=2\nLEAVES:\n" in out and "theirs" in out and "mine" not in out, out)
+    failed_pulls = {
+        "no connection (exit 0)": dict(FAKE_FSL_PULL=pull_url + "cannot connect to host example.com:443\n"
+                                       "Round-trips: 0   Artifacts sent: 0  received: 0\n" + pull_tail),
+        "refused (exit 0)": dict(FAKE_FSL_PULL=pull_url + "Error: not authorized to read\n"
+                                 "Round-trips: 1   Artifacts sent: 0  received: 0\n" + pull_tail),
+        "no round trip at all": dict(FAKE_FSL_PULL=pull_tail),
+        "non-zero exit": dict(FAKE_FSL_PULL="not a fossil repository", FAKE_FSL_PULL_RC="1"),
+    }
+    for label, extra in failed_pulls.items():
+        out = fossil_probe(**extra)
+        check(f"Fossil pull failed, {label}: an error, never clean",
+              "REMOTE=fossil-error\n  " in out and "behind=" not in out, out)
+    out = fossil_probe(FAKE_FSL_PULL="cannot sync with https://nico:hunter2@example.com/x", FAKE_FSL_PULL_RC="1")
+    check("Fossil error text never carries URL credentials",
+          "REMOTE=fossil-error" in out and "hunter2" not in out, out)
+    unread = {
+        "SQL error with exit 0": dict(FAKE_FSL_COUNTS="Error: in prepare, no such table: unsent"),
+        "check-in not in the repository": dict(FAKE_FSL_COUNTS="0 -1 0"),
+        "leaves in an unknown format": dict(FAKE_FSL_LEAVES="some future format"),
+        "no checkout hash": dict(FAKE_FSL_HERE=""),
+    }
+    for label, extra in unread.items():
+        out = fossil_probe(**extra)
+        check(f"Fossil state unreadable, {label}: an error, never clean",
+              "REMOTE=fossil-error\n  " in out and "behind=" not in out, out)
+    out = fossil_probe(FAKE_FSL_REMOTE="off")
+    check("Fossil without a remote says so", "REMOTE=fossil-no-remote\n" in out, out)
+    result = subprocess.run([str(SCRIPT)], cwd=repo / "scripts/deep", env=fossil_base,
+                            capture_output=True, text=True, timeout=10)
     check("Fossil checkout: CLAUDE.md is found from a subdirectory",
           "CONVENTIONS_CLAUDE=in sync" in result.stdout and "CLAUDE_SIZE=own_bytes=" in result.stdout,
           result.stdout)
@@ -210,6 +270,50 @@ exit "${FAKE_AUDIT_RC:-0}"
     check("Fossil checkout: the git-based resync is never due",
           "RESYNC=skip reason=not-a-git-repo due=no\n" in result.stdout, result.stdout)
     (repo / ".fslckout").unlink()
+
+    # The same states from a real fossil, where there is one (CI has none).
+    if not shutil.which("fossil"):
+        print("SKIP real Fossil checkout: fossil is not installed")
+    else:
+        lab = Path(tmp) / "lab"
+        lab.mkdir()
+        real_env = dict(os.environ, HOME=str(home), FOSSIL_HOME=str(lab), USER="tester")
+        real_env.pop("FAKE_OUTSIDE", None)
+
+        def fossil(where, *args):
+            subprocess.run(["fossil", *args], cwd=where, env=real_env, check=True,
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True)
+
+        def commit(where, name):
+            (where / name).write_text(name)
+            fossil(where, "add", name)
+            fossil(where, "commit", "-m", name, "--no-warnings", "--allow-fork")
+
+        def real_remote(where):
+            text = subprocess.run([str(SCRIPT)], cwd=where, env=real_env, capture_output=True,
+                                  text=True, timeout=30).stdout
+            return text[text.index("REMOTE="):text.index("WORKTREES=")]
+
+        fossil(lab, "init", "server.fossil")
+        for name in ("mine", "theirs"):
+            fossil(lab, "clone", f"file://{lab}/server.fossil", f"{name}.fossil")
+            (lab / name).mkdir()
+            fossil(lab / name, "open", f"../{name}.fossil")
+        mine, theirs = lab / "mine", lab / "theirs"
+        out = real_remote(mine)
+        check("real Fossil: clean", out == "REMOTE=fossil branch=trunk behind=0 unsent=0\n", out)
+        commit(theirs, "one")
+        out = real_remote(mine)
+        check("real Fossil: behind, and the working files are untouched",
+              "behind=1 unsent=0\nLEAVES:\n" in out and not (mine / "one").exists(), out)
+        fossil(mine, "settings", "autosync", "off")
+        commit(mine, "two")
+        out = real_remote(mine)
+        check("real Fossil: diverged", "behind=0" in out and "unsent=0" not in out
+              and "] one (user" in out and "] two (user" not in out, out)
+        fossil(mine, "remote", "http://127.0.0.1:9/gone")
+        out = real_remote(mine)
+        check("real Fossil: a dead remote is an error", out.startswith("REMOTE=fossil-error\n"), out)
     # git answers 128 for a repository it cannot read, too. With a .git entry
     # above, that is "unreadable", never "not a git repo".
     (repo / ".git").mkdir()

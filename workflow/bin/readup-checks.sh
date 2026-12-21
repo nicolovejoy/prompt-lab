@@ -38,6 +38,46 @@ if [ "$in_repo" != 1 ] && [ "$unreadable" != 1 ] && command -v gc_fossil_root >/
   fossil_root="$(gc_fossil_root "$PWD")" || fossil_root=""
 fi
 
+# `fossil pull` is Fossil's `git fetch`: it fills the repository file and leaves
+# the working files alone. Its exit status proves nothing: 2.28 exits 0 and
+# prints "Pull done" when it could not connect or was refused, and `fossil sql`
+# exits 0 on an SQL error. So a pull counts only with a completed round trip and
+# no line this does not know, and every value below is checked before it prints.
+fossil_error() {  # $1 = reason; a URL in it may carry a password
+  echo "REMOTE=fossil-error"
+  printf '%s\n' "$1" | sed -E 's#://[^/@ ]*@#://#g' | grep . | head -3 | sed 's/^/  /'
+}
+fossil_remote() {
+  local out rc odd here branch counts behind unsent leaves
+  command -v fossil >/dev/null 2>&1 || { fossil_error "the fossil command is not installed"; return; }
+  out="$(fossil remote </dev/null 2>&1)" || { fossil_error "fossil remote: $out"; return; }
+  [ "$out" = off ] && { echo "REMOTE=fossil-no-remote"; return; }
+  # stdin is closed so a missing password fails instead of prompting.
+  out="$(fossil pull </dev/null 2>&1)"; rc=$?
+  out="$(printf '%s\n' "$out" | tr '\r' '\n')"
+  odd="$(printf '%s\n' "$out" | grep -Ev '^(Pull from .*|Round-trips: [0-9]+ .*| *Pull done, .*|[[:space:]]*)$')"
+  if [ "$rc" -ne 0 ] || [ -n "$odd" ] || ! printf '%s\n' "$out" | grep -Eq '^Round-trips: [1-9]'; then
+    fossil_error "${odd:-fossil pull exit $rc, no completed round trip}"; return
+  fi
+  here="$(fossil info 2>/dev/null | awk '$1 == "checkout:" {print $2}')"
+  printf '%s\n' "$here" | grep -Eq '^[0-9a-f]{40,64}$' || { fossil_error "could not read the current check-in"; return; }
+  branch="$(fossil branch current 2>/dev/null)"
+  # Behind = descendants of this check-in, from the parent-link table (`timeline
+  # descendants` was seen to print none with a newer child present). Unsent =
+  # artifacts no remote has had yet (check-ins, tickets, wiki edits). `info`
+  # prints 40 characters of a 64-character hash, hence the prefix match; the
+  # leading 1 proves it found exactly one check-in.
+  counts="$(fossil sql --readonly "with recursive d(rid) as (select rid from blob where uuid glob '$here*' union select cid from plink join d on pid = d.rid) select (select count(*) from blob where uuid glob '$here*') || ' ' || ((select count(*) from d) - 1) || ' ' || (select count(*) from unsent)" </dev/null 2>&1 | tr -d "'")"
+  printf '%s\n' "$counts" | grep -Eq '^1 [0-9]+ [0-9]+$' || { fossil_error "could not count check-ins: $counts"; return; }
+  read -r _ behind unsent <<< "$counts"
+  leaves="$(fossil leaves -W 0 2>&1 | grep -E '^ *\([0-9]+\) .*\[[0-9a-f]{10,}\]')"
+  [ -n "$leaves" ] || { fossil_error "could not read the open leaves"; return; }
+  echo "REMOTE=fossil branch=${branch:-unknown} behind=$behind unsent=$unsent"
+  # Open leaves other than this check-in: newer work, a fork, or another branch.
+  leaves="$(printf '%s\n' "$leaves" | grep -vF "[$(printf '%.10s' "$here")")"
+  if [ -n "$leaves" ]; then echo "LEAVES:"; printf '%s\n' "$leaves" | head -10 | cut -c1-200; fi
+}
+
 # --- 2. remote check (no pull) ------------------------------------------------
 if [ "$in_repo" = 1 ]; then
   cd "$(git rev-parse --show-toplevel 2>/dev/null || echo .)"
@@ -82,9 +122,8 @@ elif [ "$unreadable" = 1 ]; then
   printf '%s\n' "git exit $git_rc: $git_err" | head -1 | sed 's/^/  /'
   echo "WORKTREES=unavailable (git could not read this checkout)"
 elif [ -n "$fossil_root" ]; then
-  # Nothing here talks to a Fossil remote yet, so say "unchecked", never "clean".
   cd "$fossil_root" || true
-  echo "REMOTE=fossil-unchecked"; echo "WORKTREES=main-only"
+  fossil_remote; echo "WORKTREES=main-only"
 else
   echo "REMOTE=not-a-git-repo"; echo "WORKTREES=main-only"
 fi
