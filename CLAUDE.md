@@ -196,7 +196,7 @@ Reasons: `docs/settled.md`. Read the entry before proposing a change.
 - Codex is retired; don't re-add a second agent path without a new decision.
 - `block-secrets.sh` does not parse quotes, and what it lets through is accepted.
 
-<!-- SHARED-CONVENTIONS:BEGIN v=ca40cc916ccf — auto-managed, do not edit here; source: prompt-lab/workflow/claude-md-shared.md (edit + re-sync) -->
+<!-- SHARED-CONVENTIONS:BEGIN v=db38e6a2b8b3 — auto-managed, do not edit here; source: prompt-lab/workflow/claude-md-shared.md (edit + re-sync) -->
 ## Shared conventions
 
 <!-- These are Nico's cross-repo output rules. They're materialized into each repo's
@@ -214,6 +214,8 @@ Reasons and incidents: `prompt-lab/docs/shared-conventions-detail.md`.
 - **Recaps carry no issue numbers, PR numbers or commit hashes.** Lead with the change, then what is live, in flight and owed. If he needs one to act, give one full URL. Numbers belong in CLAUDE.md, PR bodies, handoff notes and the session record.
 
 - **Smoke-test instructions stand alone.** Restate the full URL, the steps in order, and what pass and fail look like.
+
+- **Announce a change to someone else only after it is live.** While it is unmerged or undeployed, give the merge and deploy steps and say the message will follow. Hand over the copy-ready text once the deploy is confirmed.
 
 - **Store UTC; bucket and display days in `America/Los_Angeles`.** Implementation: `prompt-lab/web/day_helper.py`.
 

@@ -16,6 +16,8 @@ Reasons and incidents: `prompt-lab/docs/shared-conventions-detail.md`.
 
 - **Smoke-test instructions stand alone.** Restate the full URL, the steps in order, and what pass and fail look like.
 
+- **Announce a change to someone else only after it is live.** While it is unmerged or undeployed, give the merge and deploy steps and say the message will follow. Hand over the copy-ready text once the deploy is confirmed.
+
 - **Store UTC; bucket and display days in `America/Los_Angeles`.** Implementation: `prompt-lab/web/day_helper.py`.
 
 - **Above a command block, a plain-text label ending in a colon.** Never a bullet, dash, asterisk or number. For anything Nico pastes elsewhere, put a `================` ruler above the label and below the closing fence, outside the fence, each with a blank line before it. Loud copy targets lead the label with `📋` and bold `COPY THE BELOW`.

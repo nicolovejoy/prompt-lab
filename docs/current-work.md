@@ -14,7 +14,6 @@ Trimmed 2026-11-14; the long version is this file's git history.
 
 - Playwright 1.60.0 cannot install on GitHub's ubuntu-26.04 runners; 1.62.1 and later can. prntd, split-recording and musicforge are fixed. bakerylouise-v1 was told 2026-11-09 and is not fixed (checked 2026-12-04): its lockfile holds 1.60.0, CI runs on `ubuntu-latest`, and no CI run has happened since 2026-09-19, so the next push there is the first test. The handoff note was archived unfixed 2026-12-11; this line is the only reminder.
 - photomirande: the accountant answered (2026-12-11). Nico gets an EIN as an individual, no LLC. Nico owes the application and then the number to photomirande, which holds the Meta verification and rename until it arrives.
-- Two Pi leftovers, filed in `~/src/.handoff`: a laptop SSH key into Home Assistant's add-on, and repointing hardcoded `192.168.5.34` to `homeassistant.local`. See `pi-inventory.md`.
 - Tideline needs its own `tideline`-scoped Garm consumer key.
 - ear-worm: opted out of the shared-conventions block, live 2026-12-15 (`workflow/shared-optout.txt`). Its untracked `CLAUDE.local.md` (one `@import` of the shared file) gives Nico's own sessions there the rules; in place 2026-12-21. It stays out of `ignore-glob`, which is versioned.
 
