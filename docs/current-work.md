@@ -5,11 +5,9 @@ Trimmed 2026-11-14; the long version is this file's git history.
 
 ## Open
 
-- **First night on Sonnet 5.6 (merged and pulled 2026-12-21).** Read the log of the 2026-12-22 run: each Claude call should succeed on attempt 1 and the price check should add the 5.6 rows. `web/api/ask.py` stays on 4.6 while Ask is mothballed.
 - **ntz-conveyor in `~/src/mini-rescue/`.** Kept for good (Nico, 2026-12-11): its gitignored `db.sqlite3` may be the only copy of that data, and person-tracking is mothballed, so the question put to it on 2026-11-03 was closed unanswered. Do not delete the checkout.
 - **A fresh clone does not run (written up 2026-12-04 in the README, "Running it yourself").** Not planned work. If someone asks to use it, the smallest step is a schema bootstrap for `prompts`, `sessions` and `commits`, an `install.sh` mode that installs only commands, bin scripts and the logging hooks, `requirements.txt` in place of the unpinned install, and the hardcoded `~/src/prompt-lab` paths routed through `PROMPT_LAB_DIR`.
 - **Model prices: two known limits, nothing owed (2026-12-11).** The Costs page now lists the price of each model with spend in the window and says when the table was last checked (`docs/cost-tracking.md`, "Model prices"). (1) Stored `cost_computed_usd` is not recomputed when the table changes. The nightly pull re-reads the previous day, so a model the pricing page gains within a day of its first use heals itself; anything older needs `pull_api_costs.py --start <date>` and then a full `sync_to_turso.py`. Done once on 2026-12-11 for 2026-10-08 onward, after which computed equals reported to the cent for every model. (2) Haiku 5.5's over-100,000-token tier is priced at the lower tier. The usage report has no prompt-length dimension (the cost report labels every row `0-200k`), so the tier cannot be computed. All Haiku 5.5 spend through 2026-12-11 was at the lower tier. If that changes, computed falls below reported on the project cost page; reported is what was billed.
-- **Review email: watch the next refusal (2026-12-11).** PR #135 made the tool schema strict, so `today` should no longer arrive as JSON text. If a night is still refused, the log now holds the whole payload and the decode error; read those before changing anything. A retried night records only the second call's tokens in `review_snapshots`.
 - **Open issues:** #43 sign-ins panel (waits on a second reader), #85 second language for `/localize`. #9 closed 2026-12-01: the beacon shipped; fan-out to more sites is each site's work via handoff.
 
 ## Waiting on other repos
@@ -31,6 +29,7 @@ repos through handoff. Loop Phase B is live (2026-10-31). The reader-side design
 ## How-to
 
 - **New 1Password item.** Hand Nico the `op item create` command, with the secret field set to the literal placeholder `replace-this-value`; he pastes the real value in 1Password. Full rule: `BULLETIN.md`, 2026-11-20.
+- **A refused review night.** The tool schema is strict since PR #135, so `today` should not arrive as JSON text; none refused through 2026-12-30. If one is, the log holds the whole payload and the decode error; read those before changing anything. A retried night records only the second call's tokens in `review_snapshots`.
 - **Unmapped API spend.** A new workspace lands as `__unmapped__` and the health email says so. Add it to `scripts/seed_project_workspaces.py`, run that with `--remap`, then run a FULL `sync_to_turso.py`: the nightly `--days 7` sync never carries older remapped rows.
 - **Neon compute per project, this month.** `neonctl projects get <id> --org-id org-spring-cherry-36158724`.
 - **Before deleting a rescued checkout,** run `git status --ignored`. A clean `git status` is not "nothing unique".
